@@ -35,15 +35,30 @@ URammsControlHUDSettings::URammsControlHUDSettings()
 		}
 	};
 	Tab(TEXT("Drive"), { TEXT("Drive") });
+	Tab(TEXT("Safety"), { TEXT("Safety") });
 	Tab(TEXT("Curb"), { TEXT("Curb") });
 	Tab(TEXT("Chassis"), { TEXT("Casters"), TEXT("Lift"), TEXT("Linkage"), TEXT("Seat") });
 	Tab(TEXT("Arm"), { TEXT("Arm"), TEXT("Gripper") });
 	Tab(TEXT("View"), { TEXT("Camera"), TEXT("Curb view") });
 	Tab(TEXT("Sim"), { TEXT("Simulation"), TEXT("Sim"), TEXT("Sim Debug") });
 	PrimaryControls = { TEXT("curb.negotiate"), TEXT("sim.robot.load") };
-	DangerControls = { TEXT("curb.abort"), TEXT("sim.reset"), TEXT("*.estop"), TEXT("*.stop") };
-	StatusControls = { FName(TEXT("drive.mode")), FName(TEXT("curb.phase")), FName(TEXT("sim.running")) };
-	TrayControls = { FName(TEXT("sim.pause")) };
+	DangerControls = { TEXT("curb.abort"), TEXT("sim.reset"), TEXT("*.estop"), TEXT("*.stop"), TEXT("*.power_loss") };
+	StatusControls = { FName(TEXT("safety.state")), FName(TEXT("drive.mode")), FName(TEXT("curb.phase")), FName(TEXT("sim.running")) };
+	// The robot's stops one click away on every tab, the emergency stop first; then the sim's pause.
+	TrayControls = { FName(TEXT("safety.estop")), FName(TEXT("safety.reset")), FName(TEXT("safety.power_loss")), FName(TEXT("safety.power_restore")),
+		FName(TEXT("sim.pause")) };
+	// safety.state: 0 running, 1 emergency stop, 2 power lost, 3 both. The e-stop is always there to press; the
+	// reset only has an e-stop to undo with power on (with none the robot refuses it), the power loss only while
+	// there is power, the restore only while there is not.
+	const auto When = [this](const TCHAR* Control, std::initializer_list<int32> States) {
+		FRammsHudTrayCondition& Condition = TrayConditions.AddDefaulted_GetRef();
+		Condition.Control = FName(Control);
+		Condition.WhenControl = FName(TEXT("safety.state"));
+		Condition.WhenValues = States;
+	};
+	When(TEXT("safety.reset"), { 1 });
+	When(TEXT("safety.power_loss"), { 0, 1 });
+	When(TEXT("safety.power_restore"), { 2, 3 });
 }
 
 bool URammsControlHUDSettings::MatchesAny(const TArray<FString>& Patterns, FName Id)

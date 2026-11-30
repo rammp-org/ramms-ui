@@ -31,6 +31,10 @@ public:
 	FName Special;
 	/** Its words; a panel's or the joystick's get a mark for their state. */
 	FText Label;
+	/** A control's entry: whether it has something to do now (URammsControlHUDSettings::TrayConditions), and
+	 *  why not when it has not. */
+	bool  bApplies = true;
+	FText NotNow;
 
 	UPROPERTY(Transient)
 	TObjectPtr<URammsButton> Button;
@@ -112,10 +116,15 @@ public:
 
 	// --- Sim look: status strip, prompts, tray actions ---------------------------
 
-	/** Trigger an Action control on the robot the HUD's panel is showing (a tray button's click).
-	 *  Does nothing outside the Sim look's floating layout, which is where the strip and tray live. */
+	/** Trigger an Action control on the robot the HUD's panel is showing, as the tray's buttons act -- but as a call
+	 *  (IRammsControlSink::TriggerAction), not a click at the robot's own controls: a robot's stops do not count it
+	 *  as a person. Does nothing outside the Sim look's floating layout, which is where the strip and tray live. */
 	UFUNCTION(BlueprintCallable, Category = "Layout|Sim Look")
 	void TriggerControl(FName ControlId);
+
+	/** What a tray button's click does: TriggerControl at the robot's own controls (IRammsControlSink::
+	 *  TriggerAtControls, which a robot's stops count as a person). C++ only: nothing outside this process reaches it. */
+	void TriggerControlAtControls(FName ControlId);
 
 	/** What the status strip shows, a "Name: value" per chip (empty outside the Sim look). */
 	UFUNCTION(BlueprintPure, Category = "Layout|Sim Look")
@@ -125,6 +134,19 @@ public:
 	 *  the robot has just cleared counts until it has faded out (URammsControlHUDSettings::PromptMinSeconds). */
 	UFUNCTION(BlueprintPure, Category = "Layout|Sim Look")
 	TArray<FString> GetPrompts() const;
+
+	/** The tray's control buttons, a "Label: enabled" or "Label: disabled" each, in order (empty outside the Sim look). */
+	UFUNCTION(BlueprintPure, Category = "Layout|Sim Look")
+	TArray<FString> GetTrayButtons() const;
+
+#if WITH_EDITOR
+	/** A click on the tray's button for ControlId, as the button delivers one when Slate hands it a click: its
+	 *  OnClicked, and so what a click does (the robot's own controls), but only while the button is enabled.
+	 *  False when the tray has no button for it or it is disabled. Editor only: test scaffolding that stands in
+	 *  for the mouse, as URammsInputTestLibrary stands in for the keys. */
+	UFUNCTION(BlueprintCallable, Category = "Layout|Sim Look")
+	bool SimulateTrayClick(FName ControlId);
+#endif
 
 protected:
 	virtual void BuildWidgetTree() override;
@@ -168,6 +190,8 @@ private:
 	/** Show the drive stick unless the user hid it or the robot has nothing for it to drive. */
 	void ApplyJoystickVisibility();
 	void StyleStatus();
+	/** Enable or disable each of the tray's control buttons by what the robot reads now (TrayConditions). */
+	void RefreshTrayConditions();
 	/** Fade the prompts in and out, and keep one that came and went up for long enough to read. */
 	void TickPrompts(float DeltaSeconds);
 
@@ -205,6 +229,8 @@ private:
 	TArray<FPromptState>	  PromptStates;
 	/** Tray controls the robot has, for RebuildTray. */
 	TArray<FRammsControlAxis> TrayAxes;
+	/** The controls the tray's conditions read (URammsControlHUDSettings::TrayConditions) that the robot has. */
+	TMap<FName, FRammsControlAxis> TrayConditionAxes;
 
 	TWeakObjectPtr<UObject> StatusSurface;
 	/** The input source the panel acts as, used for the tray's buttons too. */

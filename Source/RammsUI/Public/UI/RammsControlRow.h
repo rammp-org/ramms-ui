@@ -134,7 +134,8 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Control Surface")
 	void SimulateValue(float Value);
 
-	/** As if the action button were clicked. */
+	/** As if the action button were clicked -- but as a call (IRammsControlSink::TriggerAction), not a click at the
+	 *  robot's own controls: a robot's stops do not count it as a person (it may set a stop, not undo a person's). */
 	UFUNCTION(BlueprintCallable, Category = "Control Surface")
 	void SimulateAction();
 

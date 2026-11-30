@@ -276,21 +276,21 @@ The look is a property of the theme (`URammsUIStyle::HudLook`), so the shared wi
 
 What the Sim look changes:
 
-- **Robot panel in tabs.** `URammsControlHUDSettings::Tabs` maps control-surface groups to tabs (Drive, Curb, Chassis, Arm, View, Sim by default). A group no tab names gets a tab of its own; a tab the robot has nothing for is left out. A tab shows a dot while a status under it wants attention.
+- **Robot panel in tabs.** `URammsControlHUDSettings::Tabs` maps control-surface groups to tabs (Drive, Safety, Curb, Chassis, Arm, View, Sim by default). A group no tab names gets a tab of its own; a tab the robot has nothing for is left out. A tab shows a dot while a status under it wants attention.
 - **One-line rows.** A slider row is label, −, slider, +, value. The slider has a track and a fill; an amber tick marks the live reading against the thumb's target. Clicking the value resets it.
 - **Choices on show.** An Off / On control is a switch. An Enum of up to four choices is a segmented control. Longer ones keep the steppers.
 - **Actions side by side**, two or three to a line, in three weights: `PrimaryControls` are filled, `DangerControls` are red, the rest are plain. Both lists take control ids with `*` as a wildcard.
 - **Sticks and pads two to a line**, each with its caption under it.
-- **Status strip (top left):** a chip per control in `StatusControls` that the robot has (`drive.mode`, `curb.phase`, `sim.running` by default). The strip, the prompts and the tray's buttons follow the robot the panel shows, and exist only in the floating layout.
+- **Status strip (top left):** a chip per control in `StatusControls` that the robot has (`safety.state`, `drive.mode`, `curb.phase`, `sim.running` by default). The strip, the prompts and the tray's buttons follow the robot the panel shows, and exist only in the floating layout.
 - **Prompts (bottom centre):** what a Text control reports while its severity is above Info, such as a crossing paused for the rider. A prompt fades in and out (`PromptFadeSeconds`, 0.2 s) and stays up for at least `PromptMinSeconds` (1.5 s), so one the robot raised and cleared within a moment can still be read. `bShowPrompts` turns them off.
 - **Sticks follow the robot.** A stick nobody is holding shows what its two controls are commanded by any other source (keys, a gamepad, a script), so the drive stick moves whenever the robot is driven. `URammsSurfaceJoystick::bMirrorCommand` turns this on for one stick in the Classic look; `GetMirroredValue` reads it.
-- **Tray actions:** a button on the panel tray per Action control in `TrayControls` (`sim.pause` by default), and "Reset layout" in place of "Reset".
+- **Tray actions:** a button on the panel tray per Action control in `TrayControls` that the robot has, a divider between two of different groups, and "Reset layout" in place of "Reset". By default the robot's stops come first (`safety.estop`, `safety.reset`, `safety.power_loss`, `safety.power_restore`), then `sim.pause`. `TrayConditions` says when one has something to do, by another control's reading: by default the reset only while `safety.state` is 1 (an emergency stop, with power), the power loss only at 0 or 1, the restore only at 2 or 3; the e-stop always. At any other reading the button is drawn disabled where it stands, so the buttons never move, and its tooltip says why. A robot without those controls gets no button for them, and one without the control a condition reads leaves its button enabled. The buttons act as the panel does (`URammsControlSurfacePanel::Source`, Touch by default), and, like the panel's own action buttons, a click on one goes through `IRammsControlSink::TriggerAtControls` (RammsControl, C++ only): the robot's own controls, which a robot's stops count as a person. `URammsSimLayout::TriggerControl` and `URammsControlRow::SimulateAction`, being Blueprint-callable, go through `TriggerAction` as any caller does.
 - **Theme:** dark surfaces with outlined buttons whose text meets WCAG AA, smaller type, and tighter touch targets.
 - **Camera capture panel:** one line saying there is no camera, in place of controls with nothing to act on.
 
 The lists have defaults in code. To empty one, clear it in the ini before adding to it: `!StatusControls=ClearArray`.
 
-`URammsControlSurfacePanel` adds `SelectTab`, `GetSelectedTab`, `GetTabNames` and `FindTabOfControl`; `FindRow` finds a row on any tab. `URammsSimLayout` adds `GetStatusChips`, `GetPrompts` and `TriggerControl`.
+`URammsControlSurfacePanel` adds `SelectTab`, `GetSelectedTab`, `GetTabNames` and `FindTabOfControl`; `FindRow` finds a row on any tab. `URammsSimLayout` adds `GetStatusChips`, `GetPrompts`, `GetTrayButtons`, `TriggerControl` and, in the editor, `SimulateTrayClick` (a tray button's click as the button delivers one, only while it is enabled, for tests).
 
 Content can take part in the chrome by implementing `IRammsFloatingPanelContent`: it supplies the title-bar text and drops its own frame while hosted. `URammsControlSurfacePanel` and `URammsCameraCapturePanel` both do.
 

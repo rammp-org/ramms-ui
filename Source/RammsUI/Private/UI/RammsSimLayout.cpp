@@ -87,6 +87,7 @@ void URammsSimLayout::ResetCachedWidgets()
 	PromptAxes.Reset();
 	PromptStates.Reset();
 	TrayAxes.Reset();
+	TrayConditionAxes.Reset();
 	StatusVersion = -1;
 	bStickUnused = false;
 }
@@ -625,13 +626,19 @@ void URammsSimLayout::RebuildTray()
 	};
 	if (bSim && TrayAxes.Num() > 0)
 	{
-		AddDivider();
-		for (const FRammsControlAxis& Axis : TrayAxes)
+		for (int32 I = 0; I < TrayAxes.Num(); ++I)
 		{
+			const FRammsControlAxis& Axis = TrayAxes[I];
+			// A divider before the first, and between two of different groups (the robot's stops, the sim's pause).
+			if (I == 0 || TrayAxes[I - 1].Group != Axis.Group)
+			{
+				AddDivider();
+			}
 			Add(nullptr, NAME_None, URammsControlRow::SimLabel(Axis.DisplayName.IsEmpty() ? FText::FromName(Axis.Id) : Axis.DisplayName));
 			TrayEntries.Last()->Control = Axis.Id;
 			TrayEntries.Last()->Refresh();
 		}
+		RefreshTrayConditions();
 	}
 	USizeBox* Divider = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
 	Divider->SetWidthOverride(1.0f);
@@ -670,7 +677,7 @@ void URammsPanelTrayEntry::HandleClicked()
 	{
 		if (L)
 		{
-			L->TriggerControl(Control);
+			L->TriggerControlAtControls(Control);
 		}
 		return;
 	}
@@ -740,12 +747,17 @@ void URammsPanelTrayEntry::Refresh()
 	}
 	else if (!Control.IsNone())
 	{
-		Tip = FString::Printf(TEXT("%s (the robot's %s control)"), *Label.ToString(), *Control.ToString());
+		Tip = bApplies ? FString::Printf(TEXT("%s (the robot's %s control)"), *Label.ToString(), *Control.ToString()) : NotNow.ToString();
 		// The weight its row has in the panel: red for what the settings name a stop or a reset, filled for a main action.
 		const URammsControlHUDSettings* Settings = GetDefault<URammsControlHUDSettings>();
 		Button->SetVariant(URammsControlHUDSettings::MatchesAny(Settings->DangerControls, Control) ? ERammsButtonVariant::Error
 				: URammsControlHUDSettings::MatchesAny(Settings->PrimaryControls, Control)		   ? ERammsButtonVariant::Primary
 																								   : ERammsButtonVariant::Secondary);
+		// Nothing for it to do now: disabled where it stands, so that the buttons beside it never move.
+		if (Button->IsButtonEnabled() != bApplies)
+		{
+			Button->SetEnabled(bApplies);
+		}
 	}
 	else if (Special == JoystickId)
 	{
@@ -874,6 +886,7 @@ void URammsSimLayout::PollStatus()
 			StatusValues[I]->SetText(Words);
 		}
 	}
+	RefreshTrayConditions();
 	for (int32 I = 0; I < PromptAxes.Num() && I < PromptTexts.Num() && I < PromptStates.Num(); ++I)
 	{
 		const float Reading = IRammsControlSink::Execute_GetAxisValue(Surface, PromptAxes[I].Id);
@@ -971,6 +984,7 @@ void URammsSimLayout::RebuildStatus(UObject* Surface)
 	PromptStates.Reset();
 	const int32 TrayBefore = TrayAxes.Num();
 	TrayAxes.Reset();
+	TrayConditionAxes.Reset();
 	const bool bStickWasUnused = bStickUnused;
 	bStickUnused = false;
 	if (!Surface)
@@ -1068,6 +1082,14 @@ void URammsSimLayout::RebuildStatus(UObject* Surface)
 			TrayAxes.Add(*Axis);
 		}
 	}
+	for (const FRammsHudTrayCondition& Condition : Settings->TrayConditions)
+	{
+		const FRammsControlAxis* When = Find(Condition.WhenControl);
+		if (When && !When->IsAction() && When->bReadback)
+		{
+			TrayConditionAxes.Add(When->Id, *When);
+		}
+	}
 	bTrayDirty = true;
 	StyleStatus();
 }
@@ -1124,6 +1146,89 @@ void URammsSimLayout::TriggerControl(FName ControlId)
 		IRammsControlSink::Execute_TriggerAction(Surface, ControlId, StatusSource);
 	}
 }
+
+void URammsSimLayout::TriggerControlAtControls(FName ControlId)
+{
+	UObject* Surface = StatusSurface.Get();
+	if (IsSurface(Surface))
+	{
+		IRammsControlSink::TriggerAtControls(Surface, ControlId, StatusSource);
+	}
+}
+
+void URammsSimLayout::RefreshTrayConditions()
+{
+	UObject* Surface = StatusSurface.Get();
+	if (!IsSurface(Surface) || TrayAxes.Num() == 0)
+	{
+		return;
+	}
+	const URammsControlHUDSettings* Settings = GetDefault<URammsControlHUDSettings>();
+	for (URammsPanelTrayEntry* Entry : TrayEntries)
+	{
+		if (!Entry || Entry->Control.IsNone())
+		{
+			continue;
+		}
+		bool  bApplies = true;
+		FText NotNow;
+		for (const FRammsHudTrayCondition& Condition : Settings->TrayConditions)
+		{
+			if (Condition.Control != Entry->Control)
+			{
+				continue;
+			}
+			// A control the robot does not have (or cannot read back) decides nothing.
+			const FRammsControlAxis* When = TrayConditionAxes.Find(Condition.WhenControl);
+			if (!When)
+			{
+				continue;
+			}
+			const int32 Reading = FMath::RoundToInt(IRammsControlSink::Execute_GetAxisValue(Surface, When->Id));
+			if (!Condition.WhenValues.Contains(Reading))
+			{
+				bApplies = false;
+				const FText WhenName = URammsControlRow::SimLabel(When->DisplayName.IsEmpty() ? FText::FromName(When->Id) : When->DisplayName);
+				NotNow = FText::FromString(FString::Printf(TEXT("%s: not while %s is %s"), *Entry->Label.ToString(), *WhenName.ToString(), *StatusWords(Surface, *When)));
+				break;
+			}
+		}
+		if (Entry->bApplies != bApplies || !Entry->NotNow.EqualTo(NotNow))
+		{
+			Entry->bApplies = bApplies;
+			Entry->NotNow = NotNow;
+			Entry->Refresh();
+		}
+	}
+}
+
+TArray<FString> URammsSimLayout::GetTrayButtons() const
+{
+	TArray<FString> Out;
+	for (const URammsPanelTrayEntry* Entry : TrayEntries)
+	{
+		if (Entry && !Entry->Control.IsNone() && Entry->Button)
+		{
+			Out.Add(FString::Printf(TEXT("%s: %s"), *Entry->Label.ToString(), Entry->Button->IsButtonEnabled() ? TEXT("enabled") : TEXT("disabled")));
+		}
+	}
+	return Out;
+}
+
+#if WITH_EDITOR
+bool URammsSimLayout::SimulateTrayClick(FName ControlId)
+{
+	const TObjectPtr<URammsPanelTrayEntry>* Found = TrayEntries.FindByPredicate([ControlId](const URammsPanelTrayEntry* Entry) { return Entry && Entry->Control == ControlId; });
+	URammsButton*							Button = Found && *Found ? (*Found)->Button.Get() : nullptr;
+	if (!Button || !Button->IsButtonEnabled())
+	{
+		return false; // no such button, or it would not take a click now
+	}
+	// What the button does when Slate hands it a click (URammsButton::OnButtonClicked, for an enabled button).
+	Button->OnClicked.Broadcast();
+	return true;
+}
+#endif
 
 TArray<FString> URammsSimLayout::GetStatusChips() const
 {

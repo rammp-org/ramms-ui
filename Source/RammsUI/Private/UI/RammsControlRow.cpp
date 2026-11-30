@@ -798,10 +798,9 @@ void URammsControlRow::OnAxisValue(float NewValue)
 
 void URammsControlRow::OnActionClicked()
 {
-	if (Sink && Sink->GetClass()->ImplementsInterface(URammsControlSink::StaticClass()))
-	{
-		IRammsControlSink::Execute_TriggerAction(Sink, Axis.Id, Source);
-	}
+	// The button clicked (or touched) on this panel: the robot's own controls, through the entry only they reach
+	// (a robot's stops count it as a person; a Blueprint calling TriggerAction is not).
+	IRammsControlSink::TriggerAtControls(Sink, Axis.Id, Source);
 }
 
 void URammsControlRow::OnPlusPressed()
@@ -941,7 +940,11 @@ void URammsControlRow::SimulateValue(float Value)
 
 void URammsControlRow::SimulateAction()
 {
-	OnActionClicked();
+	// Blueprint-callable: a call, not a click at the robot's own controls (TriggerAction, as any caller).
+	if (Sink && Sink->GetClass()->ImplementsInterface(URammsControlSink::StaticClass()))
+	{
+		IRammsControlSink::Execute_TriggerAction(Sink, Axis.Id, Source);
+	}
 }
 
 void URammsControlRow::SimulateHold(bool bPlus)

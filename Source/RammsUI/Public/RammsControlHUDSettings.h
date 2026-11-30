@@ -24,6 +24,27 @@ struct FRammsHudTab
 	TArray<FName> Groups;
 };
 
+/** When a tray action has something to do: while another control of the robot's reads one of some values, as the
+ *  stop state says whether there is an emergency stop to reset. At any other reading its button stays where it is,
+ *  drawn disabled, and says why. */
+USTRUCT()
+struct FRammsHudTrayCondition
+{
+	GENERATED_BODY()
+
+	/** The tray control (URammsControlHUDSettings::TrayControls) this is for. */
+	UPROPERTY(EditAnywhere, Category = "Tray")
+	FName Control;
+
+	/** The control whose reading decides: an Enum or a read-only state. A robot without it leaves the button enabled. */
+	UPROPERTY(EditAnywhere, Category = "Tray")
+	FName WhenControl;
+
+	/** The readings (rounded to a whole number: an Enum's choice) at which Control has something to do. */
+	UPROPERTY(EditAnywhere, Category = "Tray")
+	TArray<int32> WhenValues;
+};
+
 /**
  * Project Settings > Plugins > Ramms Control HUD. Governs the one spawn
  * path for the sim's UI: URammsControlHUDSubsystem builds a layout host with
@@ -159,9 +180,15 @@ public:
 	TArray<FName> StatusControls;
 
 	/** Action controls given a button on the panel tray, in order, so they are
-	 *  one click away whichever tab is showing. One the robot does not have is skipped. */
+	 *  one click away whichever tab is showing. One the robot does not have is skipped;
+	 *  a divider stands between two of different groups. */
 	UPROPERTY(Config, EditAnywhere, Category = "HUD|Sim Look")
 	TArray<FName> TrayControls;
+
+	/** When a tray button has something to do (the reset while an emergency stop is set, say). Outside that it is
+	 *  drawn disabled in its place, so the buttons never move. A tray control named in none is always enabled. */
+	UPROPERTY(Config, EditAnywhere, Category = "HUD|Sim Look")
+	TArray<FRammsHudTrayCondition> TrayConditions;
 
 	/** Show what a Text control reports as a prompt at the bottom of the screen
 	 *  while it wants attention (ERammsControlTextSeverity above Info): a crossing
