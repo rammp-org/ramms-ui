@@ -87,6 +87,7 @@ void URammsSimLayout::ResetCachedWidgets()
 	PromptAxes.Reset();
 	PromptStates.Reset();
 	TrayAxes.Reset();
+	TrayConditionAxes.Reset();
 	StatusVersion = -1;
 	bStickUnused = false;
 }
@@ -625,13 +626,19 @@ void URammsSimLayout::RebuildTray()
 	};
 	if (bSim && TrayAxes.Num() > 0)
 	{
-		AddDivider();
-		for (const FRammsControlAxis& Axis : TrayAxes)
+		for (int32 I = 0; I < TrayAxes.Num(); ++I)
 		{
+			const FRammsControlAxis& Axis = TrayAxes[I];
+			// A divider before the first, and between two of different groups (the robot's stops, the sim's pause).
+			if (I == 0 || TrayAxes[I - 1].Group != Axis.Group)
+			{
+				AddDivider();
+			}
 			Add(nullptr, NAME_None, URammsControlRow::SimLabel(Axis.DisplayName.IsEmpty() ? FText::FromName(Axis.Id) : Axis.DisplayName));
 			TrayEntries.Last()->Control = Axis.Id;
 			TrayEntries.Last()->Refresh();
 		}
+		RefreshTrayConditions();
 	}
 	USizeBox* Divider = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
 	Divider->SetWidthOverride(1.0f);
@@ -670,7 +677,7 @@ void URammsPanelTrayEntry::HandleClicked()
 	{
 		if (L)
 		{
-			L->TriggerControl(Control);
+			L->TriggerControlAtControls(Control);
 		}
 		return;
 	}
@@ -740,12 +747,27 @@ void URammsPanelTrayEntry::Refresh()
 	}
 	else if (!Control.IsNone())
 	{
-		Tip = FString::Printf(TEXT("%s (the robot's %s control)"), *Label.ToString(), *Control.ToString());
-		// The weight its row has in the panel: red for what the settings name a stop or a reset, filled for a main action.
+		const FText Says = StateLabel.IsEmpty() ? Label : StateLabel;
+		Tip = bApplies ? FString::Printf(TEXT("%s (the robot's %s control)"), *Says.ToString(), *Control.ToString()) : NotNow.ToString();
+		// The weight its row has in the panel: red for what the settings name a stop, filled blue for what lets the robot
+		// go on (an e-stop's reset, power's restore, the sim's resume) and for a main action.
 		const URammsControlHUDSettings* Settings = GetDefault<URammsControlHUDSettings>();
+		// (Disabled, it is drawn as any disabled button is: not in the go colour, which says it can be pressed.)
+		const bool bGo = bApplies && (bGoNow || URammsControlHUDSettings::MatchesAny(Settings->GoControls, Control));
 		Button->SetVariant(URammsControlHUDSettings::MatchesAny(Settings->DangerControls, Control) ? ERammsButtonVariant::Error
-				: URammsControlHUDSettings::MatchesAny(Settings->PrimaryControls, Control)		   ? ERammsButtonVariant::Primary
+				: bGo || URammsControlHUDSettings::MatchesAny(Settings->PrimaryControls, Control)  ? ERammsButtonVariant::Primary
 																								   : ERammsButtonVariant::Secondary);
+		// Nothing for it to do now: disabled where it stands, so that the buttons beside it never move. Not shown at all
+		// now: hidden, the control it shares its place with shown there instead.
+		if (Button->IsButtonEnabled() != bApplies)
+		{
+			Button->SetEnabled(bApplies);
+		}
+		const ESlateVisibility Visibility = bShownNow ? ESlateVisibility::Visible : ESlateVisibility::Collapsed;
+		if (Button->GetVisibility() != Visibility)
+		{
+			Button->SetVisibility(Visibility);
+		}
 	}
 	else if (Special == JoystickId)
 	{
@@ -760,7 +782,7 @@ void URammsPanelTrayEntry::Refresh()
 		Tip = TEXT("Hide or show every panel (ramms.UI.Panels)");
 		Button->SetVariant(ERammsButtonVariant::Ghost);
 	}
-	Button->SetText(Mark ? FText::FromString(FString::Printf(TEXT("%s  %s"), Mark, *Label.ToString())) : Label);
+	Button->SetText(Mark ? FText::FromString(FString::Printf(TEXT("%s  %s"), Mark, *Label.ToString())) : (StateLabel.IsEmpty() ? Label : StateLabel));
 	Button->SetToolTipText(FText::FromString(Tip));
 }
 
@@ -874,6 +896,7 @@ void URammsSimLayout::PollStatus()
 			StatusValues[I]->SetText(Words);
 		}
 	}
+	RefreshTrayConditions();
 	for (int32 I = 0; I < PromptAxes.Num() && I < PromptTexts.Num() && I < PromptStates.Num(); ++I)
 	{
 		const float Reading = IRammsControlSink::Execute_GetAxisValue(Surface, PromptAxes[I].Id);
@@ -971,6 +994,7 @@ void URammsSimLayout::RebuildStatus(UObject* Surface)
 	PromptStates.Reset();
 	const int32 TrayBefore = TrayAxes.Num();
 	TrayAxes.Reset();
+	TrayConditionAxes.Reset();
 	const bool bStickWasUnused = bStickUnused;
 	bStickUnused = false;
 	if (!Surface)
@@ -1068,6 +1092,22 @@ void URammsSimLayout::RebuildStatus(UObject* Surface)
 			TrayAxes.Add(*Axis);
 		}
 	}
+	for (const FRammsHudTrayCondition& Condition : Settings->TrayConditions)
+	{
+		const FRammsControlAxis* When = Find(Condition.WhenControl);
+		if (When && !When->IsAction() && When->bReadback)
+		{
+			TrayConditionAxes.Add(When->Id, *When);
+		}
+	}
+	for (const FRammsHudTrayLabel& Words : Settings->TrayLabels)
+	{
+		const FRammsControlAxis* When = Find(Words.WhenControl);
+		if (When && !When->IsAction() && When->bReadback)
+		{
+			TrayConditionAxes.Add(When->Id, *When);
+		}
+	}
 	bTrayDirty = true;
 	StyleStatus();
 }
@@ -1124,6 +1164,118 @@ void URammsSimLayout::TriggerControl(FName ControlId)
 		IRammsControlSink::Execute_TriggerAction(Surface, ControlId, StatusSource);
 	}
 }
+
+void URammsSimLayout::TriggerControlAtControls(FName ControlId)
+{
+	UObject* Surface = StatusSurface.Get();
+	if (IsSurface(Surface))
+	{
+		IRammsControlSink::TriggerAtControls(Surface, ControlId, StatusSource);
+	}
+}
+
+void URammsSimLayout::RefreshTrayConditions()
+{
+	UObject* Surface = StatusSurface.Get();
+	if (!IsSurface(Surface) || TrayAxes.Num() == 0)
+	{
+		return;
+	}
+	const URammsControlHUDSettings* Settings = GetDefault<URammsControlHUDSettings>();
+	for (URammsPanelTrayEntry* Entry : TrayEntries)
+	{
+		if (!Entry || Entry->Control.IsNone())
+		{
+			continue;
+		}
+		bool  bApplies = true;
+		bool  bShown = true;
+		FText NotNow;
+		for (const FRammsHudTrayCondition& Condition : Settings->TrayConditions)
+		{
+			if (Condition.Control != Entry->Control)
+			{
+				continue;
+			}
+			// A control the robot does not have (or cannot read back) decides nothing.
+			const FRammsControlAxis* When = TrayConditionAxes.Find(Condition.WhenControl);
+			if (!When)
+			{
+				continue;
+			}
+			const int32 Reading = FMath::RoundToInt(IRammsControlSink::Execute_GetAxisValue(Surface, When->Id));
+			if (Condition.ShowValues.Num() > 0 && !Condition.ShowValues.Contains(Reading))
+			{
+				bShown = false; // (its pair's other control has the place now)
+			}
+			if (bApplies && Condition.WhenValues.Num() > 0 && !Condition.WhenValues.Contains(Reading))
+			{
+				bApplies = false;
+				const FText WhenName = URammsControlRow::SimLabel(When->DisplayName.IsEmpty() ? FText::FromName(When->Id) : When->DisplayName);
+				NotNow = FText::FromString(Condition.WhyNot.IsEmpty()
+						? FString::Printf(TEXT("%s: not while %s is %s"), *Entry->Label.ToString(), *WhenName.ToString(), *StatusWords(Surface, *When))
+						: FString::Printf(TEXT("%s: %s"), *Entry->Label.ToString(), *Condition.WhyNot));
+			}
+		}
+		// The words it says now, and its look, by the first of TrayLabels that matches (Pause or Resume).
+		FText StateLabel;
+		bool  bGo = false;
+		for (const FRammsHudTrayLabel& Words : Settings->TrayLabels)
+		{
+			const FRammsControlAxis* When = Words.Control == Entry->Control ? TrayConditionAxes.Find(Words.WhenControl) : nullptr;
+			if (When && Words.WhenValues.Contains(FMath::RoundToInt(IRammsControlSink::Execute_GetAxisValue(Surface, When->Id))))
+			{
+				StateLabel = Words.Label;
+				bGo = Words.bGo;
+				break;
+			}
+		}
+		if (Entry->bApplies != bApplies || Entry->bShownNow != bShown || !Entry->NotNow.EqualTo(NotNow) || !Entry->StateLabel.EqualTo(StateLabel)
+			|| Entry->bGoNow != bGo)
+		{
+			Entry->bApplies = bApplies;
+			Entry->bShownNow = bShown;
+			Entry->NotNow = NotNow;
+			Entry->StateLabel = StateLabel;
+			Entry->bGoNow = bGo;
+			Entry->Refresh();
+		}
+	}
+}
+
+TArray<FString> URammsSimLayout::GetTrayButtons() const
+{
+	TArray<FString> Out;
+	for (const URammsPanelTrayEntry* Entry : TrayEntries)
+	{
+		if (Entry && !Entry->Control.IsNone() && Entry->Button)
+		{
+			const bool	bEnabled = Entry->Button->IsButtonEnabled();
+			const FText Says = Entry->StateLabel.IsEmpty() ? Entry->Label : Entry->StateLabel;
+			const bool	bGo = bEnabled && (Entry->bGoNow || URammsControlHUDSettings::MatchesAny(GetDefault<URammsControlHUDSettings>()->GoControls, Entry->Control));
+			Out.Add(FString::Printf(TEXT("%s: %s%s%s"), *Says.ToString(), !Entry->bShownNow ? TEXT("hidden") : bEnabled ? TEXT("enabled")
+																														: TEXT("disabled"),
+				Entry->bShownNow && bGo ? TEXT(", go") : TEXT(""),
+				Entry->bShownNow && !bEnabled && !Entry->NotNow.IsEmpty() ? *(TEXT(" (") + Entry->NotNow.ToString() + TEXT(")")) : TEXT("")));
+		}
+	}
+	return Out;
+}
+
+#if WITH_EDITOR
+bool URammsSimLayout::SimulateTrayClick(FName ControlId)
+{
+	const TObjectPtr<URammsPanelTrayEntry>* Found = TrayEntries.FindByPredicate([ControlId](const URammsPanelTrayEntry* Entry) { return Entry && Entry->Control == ControlId; });
+	URammsButton*							Button = Found && *Found ? (*Found)->Button.Get() : nullptr;
+	if (!Button || !Button->IsButtonEnabled() || !(*Found)->bShownNow)
+	{
+		return false; // no such button, or it would not take a click now (disabled, or hidden: its pair's other is shown)
+	}
+	// What the button does when Slate hands it a click (URammsButton::OnButtonClicked, for an enabled button).
+	Button->OnClicked.Broadcast();
+	return true;
+}
+#endif
 
 TArray<FString> URammsSimLayout::GetStatusChips() const
 {

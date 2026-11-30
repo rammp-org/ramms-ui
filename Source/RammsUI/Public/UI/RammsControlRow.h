@@ -128,13 +128,20 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Control Surface")
 	float GetTargetValue() const;
 
+	/** An Action row's button takes a click now: in the Sim look it is drawn disabled where the HUD settings' tray
+	 *  conditions (URammsControlHUDSettings::TrayConditions: their WhenValues) say it has nothing to do, as the tray's
+	 *  button is. Never hidden (the tray's ShowValues are the tray's). True for any other row. */
+	UFUNCTION(BlueprintPure, Category = "Control Surface")
+	bool IsActionEnabled() const;
+
 	// --- Scripted interaction (tests, demos, remote UIs) -----------------------
 
 	/** As if the slider were moved to Value (Position / Velocity rows). */
 	UFUNCTION(BlueprintCallable, Category = "Control Surface")
 	void SimulateValue(float Value);
 
-	/** As if the action button were clicked. */
+	/** As if the action button were clicked -- but as a call (IRammsControlSink::TriggerAction), not a click at the
+	 *  robot's own controls: a robot's stops do not count it as a person (it may set a stop, not undo a person's). */
 	UFUNCTION(BlueprintCallable, Category = "Control Surface")
 	void SimulateAction();
 
@@ -242,6 +249,18 @@ private:
 
 	/** The row was built for the Sim look (the theme it had at Setup). */
 	bool bSimRow = false;
+	/** Sim look, an Action row: the tray's conditions for it (URammsControlHUDSettings::TrayConditions) whose deciding
+	 *  control the robot has and reads back, with that control, as the row was set up. */
+	struct FActionCondition
+	{
+		FName			  When;
+		TArray<int32>	  Values;
+		FString			  WhyNot;
+		FRammsControlAxis WhenAxis;
+	};
+	TArray<FActionCondition> ActionConditions;
+	/** Enable or disable an Action row's button by its conditions, as the tray does. */
+	void RefreshActionConditions();
 	/** An Enum row's choice as last shown, so its widgets change only when it does. */
 	int32 ShownEnumIndex = -1;
 

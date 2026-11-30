@@ -24,6 +24,70 @@ struct FRammsHudTab
 	TArray<FName> Groups;
 };
 
+/** When a tray action has something to do: while another control of the robot's reads one of some values, as the
+ *  stop state says whether there is an emergency stop to reset. At any other reading its button is drawn disabled
+ *  and says why -- or, outside ShowValues, is not shown at all, so that two actions next to each other in
+ *  TrayControls whose ShowValues share the readings between them take turns in one place (E-stop, then Reset
+ *  E-stop once it is set). */
+USTRUCT()
+struct FRammsHudTrayCondition
+{
+	GENERATED_BODY()
+
+	/** The tray control (URammsControlHUDSettings::TrayControls) this is for. */
+	UPROPERTY(EditAnywhere, Category = "Tray")
+	FName Control;
+
+	/** The control whose reading decides: an Enum or a read-only state. A robot without it leaves the button shown and
+	 *  enabled. */
+	UPROPERTY(EditAnywhere, Category = "Tray")
+	FName WhenControl;
+
+	/** The readings (rounded to a whole number: an Enum's choice) at which Control has something to do. Empty: at every
+	 *  reading it is shown at. */
+	UPROPERTY(EditAnywhere, Category = "Tray")
+	TArray<int32> WhenValues;
+
+	/** The readings at which Control's tray button is shown at all; at any other it is hidden, and the controls next to
+	 *  it close up. Empty: shown at every reading (disabled outside WhenValues). The robot panel's rows for these
+	 *  controls are always shown, disabled outside WhenValues. */
+	UPROPERTY(EditAnywhere, Category = "Tray")
+	TArray<int32> ShowValues;
+
+	/** What the button's tooltip says while it is shown with nothing to do (empty: "not while <control> is <reading>"). */
+	UPROPERTY(EditAnywhere, Category = "Tray")
+	FString WhyNot;
+};
+
+/** The words a tray action's button says, and whether it is drawn as letting the robot go on, while another control
+ *  reads one of some values: one action that toggles (the sim's pause) says what a click does now -- Pause while the
+ *  simulation runs, Resume, in the go colour, while it is paused. */
+USTRUCT()
+struct FRammsHudTrayLabel
+{
+	GENERATED_BODY()
+
+	/** The tray control (URammsControlHUDSettings::TrayControls) this is for. */
+	UPROPERTY(EditAnywhere, Category = "Tray")
+	FName Control;
+
+	/** The control whose reading decides. A robot without it leaves the button its own name and look. */
+	UPROPERTY(EditAnywhere, Category = "Tray")
+	FName WhenControl;
+
+	/** The readings (rounded to a whole number) at which the button says Label. */
+	UPROPERTY(EditAnywhere, Category = "Tray")
+	TArray<int32> WhenValues;
+
+	/** What it says then (empty: the control's own name). */
+	UPROPERTY(EditAnywhere, Category = "Tray")
+	FText Label;
+
+	/** Drawn then as the action that lets the robot go on (URammsControlHUDSettings::GoControls' look). */
+	UPROPERTY(EditAnywhere, Category = "Tray")
+	bool bGo = false;
+};
+
 /**
  * Project Settings > Plugins > Ramms Control HUD. Governs the one spawn
  * path for the sim's UI: URammsControlHUDSubsystem builds a layout host with
@@ -153,15 +217,36 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "HUD|Sim Look")
 	TArray<FString> DangerControls;
 
+	/** Controls drawn as the action that lets the robot go on (filled in the theme's Primary blue: white words on it
+	 *  read in the Sim look's dark theme, which its Success green does not): an emergency stop's reset, the power's
+	 *  restore. While one has nothing to do it is drawn disabled as any button is. Ids, with * as a wildcard. (A tray
+	 *  button can also take the look by state: TrayLabels.) */
+	UPROPERTY(Config, EditAnywhere, Category = "HUD|Sim Look")
+	TArray<FString> GoControls;
+
 	/** Controls whose state the status strip shows as chips, in order: Enum
 	 *  and read-only controls. One the robot does not have is skipped. */
 	UPROPERTY(Config, EditAnywhere, Category = "HUD|Sim Look")
 	TArray<FName> StatusControls;
 
 	/** Action controls given a button on the panel tray, in order, so they are
-	 *  one click away whichever tab is showing. One the robot does not have is skipped. */
+	 *  one click away whichever tab is showing. One the robot does not have is skipped;
+	 *  a divider stands between two of different groups. */
 	UPROPERTY(Config, EditAnywhere, Category = "HUD|Sim Look")
 	TArray<FName> TrayControls;
+
+	/** When a tray button has something to do (the reset while an emergency stop is set, say), and when it is shown at
+	 *  all. Outside the first it is drawn disabled in its place; outside the second it is hidden, and the one beside it
+	 *  that is shown then takes its place (by default the e-stop and its reset share one place, the power loss and
+	 *  the restore another). A tray control named in none is always shown and enabled. */
+	UPROPERTY(Config, EditAnywhere, Category = "HUD|Sim Look")
+	TArray<FRammsHudTrayCondition> TrayConditions;
+
+	/** What a tray button says, and whether it is drawn as letting the robot go on, by another control's reading (by
+	 *  default the sim's pause: Pause while it runs, Resume while it is paused). The first that matches; none: the
+	 *  control's own name and look. */
+	UPROPERTY(Config, EditAnywhere, Category = "HUD|Sim Look")
+	TArray<FRammsHudTrayLabel> TrayLabels;
 
 	/** Show what a Text control reports as a prompt at the bottom of the screen
 	 *  while it wants attention (ERammsControlTextSeverity above Info): a crossing
