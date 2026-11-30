@@ -172,6 +172,31 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "RAMMS|Detection")
 	void ClearLastTapped();
 
+	/**
+	 * Where the selected POI (the last tapped one) is now, in absolute (window) space: its object's
+	 * centroid on this layer, from the latest push, so it follows the object as it moves. False when
+	 * nothing is selected, the selected object has left the push, or the layer has not been laid out.
+	 */
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Compass")
+	bool GetSelectedPOIAbsolutePosition(FVector2D& OutAbsolutePosition) const;
+
+	/**
+	 * Rotate Compass (any widget: an Image with the compass texture, a needle, a whole panel) so it
+	 * points at the selected POI. Call it every tick from the widget that owns the compass; it reads
+	 * live positions, so it keeps pointing as the object, the compass or the layer moves.
+	 *
+	 * Angle Offset is for art that does not point up at zero rotation: -90 for an arrow drawn
+	 * pointing right, 90 for one pointing left, 180 for one pointing down. Pass the tick's Delta Time
+	 * with an Interp Speed above 0 to ease the needle round (8 is brisk), or leave both 0 to snap.
+	 *
+	 * @return False, with the compass left at its last angle, when there is nothing to point at:
+	 *         nothing selected, the object gone, or the compass not on screen yet. Branch on it to
+	 *         hide the compass.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "RAMMS|Compass", meta = (AdvancedDisplay = "DeltaTime,InterpSpeed"))
+	bool PointCompassAtSelectedPOI(UWidget* Compass, float& OutAngleDegrees, float AngleOffset = 0.0f,
+		float DeltaTime = 0.0f, float InterpSpeed = 0.0f);
+
 	/** Called by a POI's listener. */
 	void NotifyPOITapped(UUserWidget* POI, const FRammsBridgeDetectedObject& Object);
 

@@ -10,6 +10,7 @@
 #include "EngineUtils.h"
 #include "RammsCameraProviderComponent.h"
 #include "RammsDetectionWorldMarkers.h"
+#include "UI/RammsCompassLibrary.h"
 #include "UI/RammsDetectionPOI.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogRammsDetectionPOI, Log, All);
@@ -589,6 +590,64 @@ void URammsDetectionPOILayer::ClearLastTapped()
 	LastTappedObject = FRammsBridgeDetectedObject();
 	bHasLastTapped = false;
 	ApplySelectionOpacity();
+}
+
+bool URammsDetectionPOILayer::GetSelectedPOIAbsolutePosition(FVector2D& OutAbsolutePosition) const
+{
+	if (!bHasLastTapped || !POICanvas)
+	{
+		return false;
+	}
+
+	// The latest placement of the selected object, not LastTappedObject: that is a snapshot from the
+	// tap and stays put while the object moves. A keyed object is found by its id, so it is still
+	// found after its POI is reused; an unkeyed one only through the POI that was tapped, which is
+	// cleared when that POI leaves the pool.
+	UUserWidget* POI = nullptr;
+	if (!LastTappedObject.InstanceId.IsEmpty())
+	{
+		if (const TObjectPtr<UUserWidget>* Found = POIsById.Find(FName(*LastTappedObject.InstanceId)))
+		{
+			POI = *Found;
+		}
+	}
+	else
+	{
+		POI = LastTappedPOI;
+	}
+	const TObjectPtr<URammsDetectionPOITapListener>* Listener = POI ? TapListeners.Find(POI) : nullptr;
+	if (!Listener || !*Listener)
+	{
+		// Either the object has left the push, or the POI class has no selection dispatcher -- in
+		// which case nothing can have been tapped anyway.
+		return false;
+	}
+
+	// The same mapping a POI places itself with (normalized centroid times its parent's size), taken
+	// to absolute space so a compass in any other widget measures against the same point.
+	const FGeometry& Geometry = POICanvas->GetCachedGeometry();
+	const FVector2D	 Size = Geometry.GetLocalSize();
+	if (Size.X <= 0.0 || Size.Y <= 0.0)
+	{
+		return false;
+	}
+	OutAbsolutePosition = Geometry.LocalToAbsolute((*Listener)->Object.Centroid * Size);
+	return true;
+}
+
+bool URammsDetectionPOILayer::PointCompassAtSelectedPOI(
+	UWidget* Compass, float& OutAngleDegrees, float AngleOffset, float DeltaTime, float InterpSpeed)
+{
+	OutAngleDegrees = Compass ? Compass->GetRenderTransformAngle() : 0.0f;
+
+	FVector2D Target;
+	float	  Angle = 0.0f;
+	if (!GetSelectedPOIAbsolutePosition(Target) || !URammsCompassLibrary::GetScreenAngleToPoint(Compass, Target, Angle))
+	{
+		return false;
+	}
+	OutAngleDegrees = URammsCompassLibrary::RotateCompassToAngle(Compass, Angle, AngleOffset, DeltaTime, InterpSpeed);
+	return true;
 }
 
 void URammsDetectionPOILayer::ApplySelectionOpacity()

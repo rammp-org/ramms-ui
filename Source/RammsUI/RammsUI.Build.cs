@@ -38,6 +38,8 @@ public class RammsUI : ModuleRules
 				"CameraCapture", // URammsCameraCapturePanel drives the capture subsystem
 				"DeveloperSettings", // URammsControlHUDSettings
 				"ProceduralMeshComponent",
+				"GeometryFramework", // UDynamicMeshComponent / UDynamicMesh (URammsPOICubeComponent)
+				"GeometryCore",      // FDynamicMesh3
                 "Json"
 				// ... add other public dependencies that you statically link with here ...
 			}
