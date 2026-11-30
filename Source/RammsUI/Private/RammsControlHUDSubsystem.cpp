@@ -43,22 +43,38 @@ URammsControlHUDSettings::URammsControlHUDSettings()
 	Tab(TEXT("Sim"), { TEXT("Simulation"), TEXT("Sim"), TEXT("Sim Debug") });
 	PrimaryControls = { TEXT("curb.negotiate"), TEXT("sim.robot.load") };
 	DangerControls = { TEXT("curb.abort"), TEXT("sim.reset"), TEXT("*.estop"), TEXT("*.stop"), TEXT("*.power_loss") };
+	GoControls = { TEXT("safety.reset"), TEXT("safety.power_restore") };
 	StatusControls = { FName(TEXT("safety.state")), FName(TEXT("drive.mode")), FName(TEXT("curb.phase")), FName(TEXT("sim.running")) };
 	// The robot's stops one click away on every tab, the emergency stop first; then the sim's pause.
 	TrayControls = { FName(TEXT("safety.estop")), FName(TEXT("safety.reset")), FName(TEXT("safety.power_loss")), FName(TEXT("safety.power_restore")),
 		FName(TEXT("sim.pause")) };
-	// safety.state: 0 running, 1 emergency stop, 2 power lost, 3 both. The e-stop is always there to press; the
-	// reset only has an e-stop to undo with power on (with none the robot refuses it), the power loss only while
-	// there is power, the restore only while there is not.
-	const auto When = [this](const TCHAR* Control, std::initializer_list<int32> States) {
+	// safety.state: 0 running, 1 emergency stop, 2 power lost, 3 both. Two places on the tray, each showing the one
+	// action of its pair that the state allows: the e-stop until it is set, then its reset; the power loss while there
+	// is power, then the restore. With no power the reset is shown but disabled: the robot refuses it until power is
+	// back. (The robot panel's Safety rows are all four, each disabled while it has nothing to do.)
+	const auto When = [this](const TCHAR* Control, std::initializer_list<int32> Shown, std::initializer_list<int32> Enabled, const TCHAR* WhyNot = TEXT("")) {
 		FRammsHudTrayCondition& Condition = TrayConditions.AddDefaulted_GetRef();
 		Condition.Control = FName(Control);
 		Condition.WhenControl = FName(TEXT("safety.state"));
-		Condition.WhenValues = States;
+		Condition.ShowValues = Shown;
+		Condition.WhenValues = Enabled;
+		Condition.WhyNot = WhyNot;
 	};
-	When(TEXT("safety.reset"), { 1 });
-	When(TEXT("safety.power_loss"), { 0, 1 });
-	When(TEXT("safety.power_restore"), { 2, 3 });
+	When(TEXT("safety.estop"), { 0, 2 }, { 0, 2 });
+	When(TEXT("safety.reset"), { 1, 3 }, { 1 }, TEXT("no power: restore power first, then reset the e-stop"));
+	When(TEXT("safety.power_loss"), { 0, 1 }, { 0, 1 });
+	When(TEXT("safety.power_restore"), { 2, 3 }, { 2, 3 });
+	// The sim's pause in one place, saying what a click does now (sim.running: 1 running, 0 paused).
+	const auto Say = [this](const TCHAR* Control, const TCHAR* WhenControl, std::initializer_list<int32> Values, const TCHAR* Label, bool bGo) {
+		FRammsHudTrayLabel& Words = TrayLabels.AddDefaulted_GetRef();
+		Words.Control = FName(Control);
+		Words.WhenControl = FName(WhenControl);
+		Words.WhenValues = Values;
+		Words.Label = FText::FromString(Label);
+		Words.bGo = bGo;
+	};
+	Say(TEXT("sim.pause"), TEXT("sim.running"), { 1 }, TEXT("Pause"), false);
+	Say(TEXT("sim.pause"), TEXT("sim.running"), { 0 }, TEXT("Resume"), true);
 }
 
 bool URammsControlHUDSettings::MatchesAny(const TArray<FString>& Patterns, FName Id)

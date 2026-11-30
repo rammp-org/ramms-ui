@@ -32,9 +32,14 @@ public:
 	/** Its words; a panel's or the joystick's get a mark for their state. */
 	FText Label;
 	/** A control's entry: whether it has something to do now (URammsControlHUDSettings::TrayConditions), and
-	 *  why not when it has not. */
+	 *  why not when it has not; and whether it is shown at all now (its pair's other control shown in its place). */
 	bool  bApplies = true;
 	FText NotNow;
+	bool  bShownNow = true;
+	/** A control's entry: the words it says now and whether it is drawn as letting the robot go on, by the reading of
+	 *  another control (URammsControlHUDSettings::TrayLabels: Pause or Resume); empty: Label, as GoControls say. */
+	FText StateLabel;
+	bool  bGoNow = false;
 
 	UPROPERTY(Transient)
 	TObjectPtr<URammsButton> Button;
@@ -135,14 +140,16 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Layout|Sim Look")
 	TArray<FString> GetPrompts() const;
 
-	/** The tray's control buttons, a "Label: enabled" or "Label: disabled" each, in order (empty outside the Sim look). */
+	/** The tray's control buttons, a "Label: enabled", "Label: disabled (why)" or "Label: hidden" (its place given to
+	 *  the control it shares it with) each, ", go" after one drawn as letting the robot go on, the label the one it
+	 *  says now, in order (empty outside the Sim look). */
 	UFUNCTION(BlueprintPure, Category = "Layout|Sim Look")
 	TArray<FString> GetTrayButtons() const;
 
 #if WITH_EDITOR
 	/** A click on the tray's button for ControlId, as the button delivers one when Slate hands it a click: its
-	 *  OnClicked, and so what a click does (the robot's own controls), but only while the button is enabled.
-	 *  False when the tray has no button for it or it is disabled. Editor only: test scaffolding that stands in
+	 *  OnClicked, and so what a click does (the robot's own controls), but only while the button is shown and enabled.
+	 *  False when the tray has no button for it, or it is disabled or hidden. Editor only: test scaffolding that stands in
 	 *  for the mouse, as URammsInputTestLibrary stands in for the keys. */
 	UFUNCTION(BlueprintCallable, Category = "Layout|Sim Look")
 	bool SimulateTrayClick(FName ControlId);

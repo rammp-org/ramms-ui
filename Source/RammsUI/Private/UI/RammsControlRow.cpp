@@ -5,6 +5,7 @@
 #include "UI/RammsButton.h"
 #include "UI/RammsUIStyle.h"
 #include "RammsControlSink.h"
+#include "RammsControlSurfaceProvider.h"
 #include "RammsControlHUDSettings.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
@@ -395,6 +396,7 @@ void URammsControlRow::Setup(UObject* InSink, const FRammsControlAxis& InAxis, E
 	RateLabel = RateValue = LiveLabel = LiveValue = MinusLabel = PlusLabel = nullptr;
 	MinusButton = PlusButton = nullptr;
 	TextSeverity = 0;
+	ActionConditions.Reset();
 	Choices.Reset();
 	SegmentBacks.Reset();
 	SegmentLabels.Reset();
@@ -524,8 +526,29 @@ void URammsControlRow::Setup(UObject* InSink, const FRammsControlAxis& InAxis, E
 			ActionButton->SetContentPadding(FMargin(10.0f, 9.0f));
 			const URammsControlHUDSettings* Settings = GetDefault<URammsControlHUDSettings>();
 			ActionButton->SetVariant(URammsControlHUDSettings::MatchesAny(Settings->DangerControls, Axis.Id) ? ERammsButtonVariant::Error
-					: URammsControlHUDSettings::MatchesAny(Settings->PrimaryControls, Axis.Id)				 ? ERammsButtonVariant::Primary
-																											 : ERammsButtonVariant::Secondary);
+					: URammsControlHUDSettings::MatchesAny(Settings->PrimaryControls, Axis.Id)
+						|| URammsControlHUDSettings::MatchesAny(Settings->GoControls, Axis.Id)
+					? ERammsButtonVariant::Primary
+					: ERammsButtonVariant::Secondary);
+			// When it has something to do, as the tray says of its own button (Reset E-stop only while there is an
+			// emergency stop to reset): a deciding control the robot does not have, or cannot read back, decides nothing.
+			ActionConditions.Reset();
+			if (Sink && Sink->GetClass()->ImplementsInterface(URammsControlSurfaceProvider::StaticClass()))
+			{
+				const FRammsControlSurface Surface = IRammsControlSurfaceProvider::Execute_GetControlSurface(Sink);
+				for (const FRammsHudTrayCondition& Condition : Settings->TrayConditions)
+				{
+					if (Condition.Control != Axis.Id)
+					{
+						continue;
+					}
+					const FRammsControlAxis* When = Surface.Axes.FindByPredicate([&Condition](const FRammsControlAxis& A) { return A.Id == Condition.WhenControl; });
+					if (When && !When->IsAction() && When->bReadback && Condition.WhenValues.Num() > 0)
+					{
+						ActionConditions.Add({ Condition.WhenControl, Condition.WhenValues, Condition.WhyNot, *When });
+					}
+				}
+			}
 		}
 	}
 	else if (Axis.Kind == ERammsControlKind::Continuous && !Axis.bReadOnly)
@@ -661,9 +684,55 @@ void URammsControlRow::Refresh()
 	RefreshInternal(/*bPeriodic*/ true);
 }
 
+bool URammsControlRow::IsActionEnabled() const
+{
+	return !ActionButton || ActionButton->IsButtonEnabled();
+}
+
+void URammsControlRow::RefreshActionConditions()
+{
+	if (!ActionButton || ActionConditions.Num() == 0 || !Sink || !Sink->GetClass()->ImplementsInterface(URammsControlSink::StaticClass()))
+	{
+		return;
+	}
+	bool	bApplies = true;
+	FString NotNow;
+	for (const FActionCondition& Condition : ActionConditions)
+	{
+		const int32 Reading = FMath::RoundToInt(IRammsControlSink::Execute_GetAxisValue(Sink, Condition.When));
+		if (!Condition.Values.Contains(Reading))
+		{
+			bApplies = false;
+			const FText	  WhenName = SimLabel(Condition.WhenAxis.DisplayName.IsEmpty() ? FText::FromName(Condition.When) : Condition.WhenAxis.DisplayName);
+			const FString Words = Condition.WhenAxis.EnumLabels.IsValidIndex(Reading) ? Condition.WhenAxis.EnumLabels[Reading].ToString() : FString::FromInt(Reading);
+			const FText	  Label = SimLabel(Axis.DisplayName.IsEmpty() ? FText::FromName(Axis.Id) : Axis.DisplayName);
+			NotNow = Condition.WhyNot.IsEmpty() ? FString::Printf(TEXT("%s: not while %s is %s"), *Label.ToString(), *WhenName.ToString(), *Words)
+												: FString::Printf(TEXT("%s: %s"), *Label.ToString(), *Condition.WhyNot);
+			break;
+		}
+	}
+	// Nothing for it to do now: disabled where it stands (the rows beside it do not move), saying why -- and, one drawn in
+	// the go colour (URammsControlHUDSettings::GoControls), drawn as any disabled button is meanwhile.
+	if (ActionButton->IsButtonEnabled() != bApplies)
+	{
+		ActionButton->SetEnabled(bApplies);
+		const URammsControlHUDSettings* Settings = GetDefault<URammsControlHUDSettings>();
+		if (URammsControlHUDSettings::MatchesAny(Settings->GoControls, Axis.Id) && !URammsControlHUDSettings::MatchesAny(Settings->DangerControls, Axis.Id))
+		{
+			ActionButton->SetVariant(bApplies ? ERammsButtonVariant::Primary : ERammsButtonVariant::Secondary);
+		}
+	}
+	ActionButton->SetToolTipText(bApplies ? FText::GetEmpty() : FText::FromString(NotNow));
+}
+
 void URammsControlRow::RefreshInternal(bool bPeriodic)
 {
-	if (!Sink || !Axis.bReadback || Axis.IsAction())
+	if (Axis.IsAction())
+	{
+		RefreshActionConditions();
+		return;
+	}
+	if (!Sink || !Axis.bReadback)
 	{
 		return;
 	}
