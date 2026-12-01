@@ -107,6 +107,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
 	URammsSettingsSwitch* GetZoomGestureControl() const { return ZoomGestureControl; }
 
+	/** Whether Reset and Quit are stacked (the card too narrow for them side by side). */
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
+	bool AreActionsStacked() const { return bActionsStacked; }
+
 	/** The card's size in Slate units, as last laid out (zero before the first tick). */
 	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
 	FVector2D GetCardSize() const { return CardSize; }
@@ -166,6 +170,8 @@ private:
 	void		  UpdatePGMRows();
 	URammsSettingsSlider* MakePGMSlider(const TArray<float>& Steps, TFunction<void(URammsSettingsSubsystem*, float)> Set);
 	void		  UpdateLayout();
+	/** Reset and Quit side by side when the card's content is at least this wide, else stacked. */
+	void		  LayoutActions(float ContentWidth);
 	void		  ApplyShown();
 	/** Read the servers' state again and show it (every StatusInterval while open). */
 	void RefreshConnections();
@@ -222,6 +228,21 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> AddressText;
+
+	/** Reset and Quit, in a row or a column: one is used, as the card's width allows. */
+	UPROPERTY(Transient)
+	TObjectPtr<class UHorizontalBox> ActionsRow;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UVerticalBox> ActionsColumn;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UButton> ResetButton;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UButton> QuitButton;
+
+	bool bActionsStacked = false;
 
 	// The Connections rows, in RammsConnectionStatus::Describe's order.
 	UPROPERTY(Transient)

@@ -411,30 +411,77 @@ void URammsSettingsPanel::BuildContent(UVerticalBox* Sections)
 		AddInfoRow(Section, LOCTEXT("EngineTitle", "Engine"), FText::FromString(EngineText()));
 	}
 
-	// ── Reset and Quit, side by side: precise taps, since they are in the scrolling list.
-	UHorizontalBox* Actions = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("Actions"));
-	if (UVerticalBoxSlot* ActionsSlot = Sections->AddChildToVerticalBox(Actions))
+	// ── Reset and Quit: side by side where the card is wide enough, stacked full width where it is
+	// not (portrait at a large interface size). Precise taps, since they are in the scrolling list.
+	ActionsRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("Actions"));
+	if (UVerticalBoxSlot* RowSlot = Sections->AddChildToVerticalBox(ActionsRow))
 	{
-		ActionsSlot->SetHorizontalAlignment(HAlign_Center);
-		ActionsSlot->SetPadding(FMargin(0.0f, 40.0f, 0.0f, 12.0f));
+		RowSlot->SetHorizontalAlignment(HAlign_Center);
+		RowSlot->SetPadding(FMargin(0.0f, 40.0f, 0.0f, 12.0f));
 	}
-	UButton* Reset = MakeTextButton(TEXT("ResetButton"), LOCTEXT("Reset", "Reset all settings"), FLinearColor(1, 1, 1, 0.08f), FLinearColor(1, 1, 1, 0.14f), FLinearColor(1, 1, 1, 0.2f), 360.0f);
-	Reset->SetClickMethod(EButtonClickMethod::PreciseClick);
-	Reset->SetTouchMethod(EButtonTouchMethod::PreciseTap);
-	Reset->OnClicked.AddDynamic(this, &URammsSettingsPanel::HandleResetClicked);
-	if (UHorizontalBoxSlot* ResetSlot = Actions->AddChildToHorizontalBox(Reset))
+	ActionsColumn = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("ActionsStacked"));
+	ActionsColumn->SetVisibility(ESlateVisibility::Collapsed);
+	if (UVerticalBoxSlot* ColumnSlot = Sections->AddChildToVerticalBox(ActionsColumn))
 	{
-		ResetSlot->SetPadding(FMargin(0.0f, 0.0f, 12.0f, 0.0f));
+		ColumnSlot->SetHorizontalAlignment(HAlign_Fill);
+		ColumnSlot->SetPadding(FMargin(0.0f, 40.0f, 0.0f, 12.0f));
 	}
-	UButton* Quit = MakeTextButton(TEXT("QuitButton"), FText::Format(LOCTEXT("Quit", "Quit {0}"), FText::FromString(FApp::GetProjectName())), Danger(), DangerHover(),
+	ResetButton = MakeTextButton(TEXT("ResetButton"), LOCTEXT("Reset", "Reset all settings"), FLinearColor(1, 1, 1, 0.08f), FLinearColor(1, 1, 1, 0.14f), FLinearColor(1, 1, 1, 0.2f), 360.0f);
+	ResetButton->SetClickMethod(EButtonClickMethod::PreciseClick);
+	ResetButton->SetTouchMethod(EButtonTouchMethod::PreciseTap);
+	ResetButton->OnClicked.AddDynamic(this, &URammsSettingsPanel::HandleResetClicked);
+	QuitButton = MakeTextButton(TEXT("QuitButton"), FText::Format(LOCTEXT("Quit", "Quit {0}"), FText::FromString(FApp::GetProjectName())), Danger(), DangerHover(),
 		DangerPressed(), 300.0f);
-	Quit->SetClickMethod(EButtonClickMethod::PreciseClick);
-	Quit->SetTouchMethod(EButtonTouchMethod::PreciseTap);
-	Quit->OnClicked.AddDynamic(this, &URammsSettingsPanel::HandleQuitClicked);
-	if (UHorizontalBoxSlot* QuitSlot = Actions->AddChildToHorizontalBox(Quit))
+	QuitButton->SetClickMethod(EButtonClickMethod::PreciseClick);
+	QuitButton->SetTouchMethod(EButtonTouchMethod::PreciseTap);
+	QuitButton->OnClicked.AddDynamic(this, &URammsSettingsPanel::HandleQuitClicked);
+	bActionsStacked = true; // so the first layout puts them in the row
+	LayoutActions(TNumericLimits<float>::Max());
+}
+
+void URammsSettingsPanel::LayoutActions(float ContentWidth)
+{
+	if (!ResetButton || !QuitButton || !ActionsRow || !ActionsColumn)
 	{
-		QuitSlot->SetPadding(FMargin(12.0f, 0.0f, 0.0f, 0.0f));
+		return;
 	}
+	// What the row needs: each button's minimum width (or its text, if a translation is wider) and
+	// the 24 units between them.
+	constexpr float Between = 24.0f;
+	const float		Needed = FMath::Max(360.0f, static_cast<float>(ResetButton->GetDesiredSize().X))
+		+ FMath::Max(300.0f, static_cast<float>(QuitButton->GetDesiredSize().X)) + Between;
+	const bool bStack = ContentWidth < Needed;
+	if (bStack == bActionsStacked && ResetButton->GetParent())
+	{
+		return;
+	}
+	bActionsStacked = bStack;
+	ResetButton->RemoveFromParent();
+	QuitButton->RemoveFromParent();
+	if (bStack)
+	{
+		// Full width, one over the other, Quit last.
+		for (UButton* Button : { ResetButton.Get(), QuitButton.Get() })
+		{
+			if (UVerticalBoxSlot* ButtonSlot = ActionsColumn->AddChildToVerticalBox(Button))
+			{
+				ButtonSlot->SetHorizontalAlignment(HAlign_Fill);
+				ButtonSlot->SetPadding(FMargin(0.0f, Button == QuitButton ? Between * 0.5f : 0.0f, 0.0f, Button == ResetButton ? Between * 0.5f : 0.0f));
+			}
+		}
+	}
+	else
+	{
+		for (UButton* Button : { ResetButton.Get(), QuitButton.Get() })
+		{
+			if (UHorizontalBoxSlot* ButtonSlot = ActionsRow->AddChildToHorizontalBox(Button))
+			{
+				ButtonSlot->SetPadding(FMargin(Button == QuitButton ? Between * 0.5f : 0.0f, 0.0f, Button == ResetButton ? Between * 0.5f : 0.0f, 0.0f));
+			}
+		}
+	}
+	ActionsRow->SetVisibility(bStack ? ESlateVisibility::Collapsed : ESlateVisibility::SelfHitTestInvisible);
+	ActionsColumn->SetVisibility(bStack ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
 }
 
 URammsSettingsSlider* URammsSettingsPanel::MakePGMSlider(const TArray<float>& Steps, TFunction<void(URammsSettingsSubsystem*, float)> Set)
@@ -1024,6 +1071,8 @@ void URammsSettingsPanel::UpdateLayout()
 	CardBox->SetWidthOverride(FMath::Max(Width, 320.0f));
 	CardBox->SetMaxDesiredHeight(FMath::Max(Height, 320.0f));
 	CardSize = FVector2D(FMath::Max(Width, 320.0f), FMath::Max(Height, 320.0f));
+	// The sections are inset 30 units each side, and the scroll bar runs in the right inset.
+	LayoutActions(CardSize.X - 60.0f);
 }
 
 // ── Input ───────────────────────────────────────────────
