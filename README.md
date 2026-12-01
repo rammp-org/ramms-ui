@@ -388,13 +388,23 @@ The gear at the right of the top bar (`URammsSettingsButton`, in `RAMMS_StatusBa
 | **Box labels** | Shows or hides `URammsDetectionWorldLabels` |
 | **Interface size**: 70% to 160% | Multiplies `UUserInterfaceSettings::ApplicationScale` (the project's own value is kept and multiplied), so the whole UI resizes. Applied when the finger lifts |
 
-The panel also shows the version, the device's IP addresses and the Remote Control ports, and has **Reset all settings**.
+Below the settings, a **Connections** section shows, live while the panel is open, how the device is reached: its IP addresses, then a row per server with a dot, its state and what is known about it. The dot's colour always comes with words that say the same.
+
+| Row | Shows |
+|---|---|
+| **Remote Control HTTP** | Listening, Not listening (the port could not be bound: `LogRemoteControl` says why) or Off (Remote Control was not started in this run: outside the editor it needs `-RCWebControlEnable`). The port and who can reach it, the requests seen, and the last one's age, verb, path and sender. By default the engine's HTTP server listens on `localhost`, so only the device itself reaches it: `[HTTPServer.Listeners]` `DefaultBindAddress` (or a `ListenerOverrides` entry for the port) in the engine config changes that |
+| **Remote Control WebSocket** | The same states, the port and who can reach it (`RemoteControlWebsocketServerBindAddress`, all networks by default), and the clients connected now (and since start) |
+| **Streaming (RMSS)** | Receiving, Connected (a client, but no new frames for a while), Listening (no client), Failed (with the stream server's reason, such as another program on the port) or Not running. The port, the clients, frames per second and the time since the last frame |
+
+The rows come from `RammsConnectionStatus` (private), which counts Remote Control's HTTP requests through a request preprocessor that lets every request through, follows WebSocket connections through `IWebRemoteControlModule`'s events, and samples the RMSS server's frame count every half second whether or not the panel is open. **`ramms.Connections`** writes the same rows to the log, for a device reached over SSH. The section is for seeing what is wrong; it does not start servers or change ports.
+
+The panel also shows the version and the engine, and has **Reset all settings**.
 
 - **Where the values live:** `URammsUserSettings`, per user in `GameUserSettings.ini` (`Saved/Config/<Platform>`), never in the project's config. They are applied 0.5 s after a world starts (so the level's Blueprints are listening) and again on every change; markers components and label widgets that start later take them as they start. A setting still at its default is not pushed onto anything, so a Blueprint's own values stand until the operator changes it.
 - **Reading them from a Blueprint:** each value is mirrored into the property store as `Settings.ProjectionMethod`, `Settings.DetectionBoxHoldSeconds`, `Settings.FadeAgingDetectionBoxes`, `Settings.ShowDetectionLabels` and `Settings.InterfaceScale`, and `URammsSettingsSubsystem::OnSettingsChanged` fires with the setting's name.
 - **Changing them from code:** `URammsSettingsSubsystem` has a setter for each, plus `OpenSettings`, `CloseSettings`, `ToggleSettings` and `ResetToDefaults`.
 - **Adding a setting:** a property on `URammsUserSettings`, a setter and an `Apply` step on the subsystem, and a row in `URammsSettingsPanel::BuildContent`. The panel's controls are `URammsSettingsSwitch`, `URammsSettingsSegmented` and `URammsSettingsSlider`.
-- **Console:** `ramms.Settings.Open` and `ramms.Settings.Close`. Outside Shipping, `ramms.UI.Tap X Y` and `ramms.UI.TapWidget Name` click the viewport through Slate, for scripted UI tests.
+- **Console:** `ramms.Settings.Open`, `ramms.Settings.Close` and `ramms.Connections`. Outside Shipping, `ramms.UI.Tap X Y` and `ramms.UI.TapWidget Name` click the viewport through Slate, for scripted UI tests.
 
 ## Event Bus — `URammsUISubsystem`
 

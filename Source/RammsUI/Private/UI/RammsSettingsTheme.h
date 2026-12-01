@@ -75,6 +75,23 @@ namespace RammsSettingsTheme
 	{
 		return FLinearColor(1.0f, 1.0f, 1.0f, 0.22f);
 	}
+	// The Connections rows' dots, always beside words that say the same.
+	inline FLinearColor StatusActive()
+	{
+		return SRGB(76, 194, 120);
+	}
+	inline FLinearColor StatusIdle()
+	{
+		return SRGB(232, 178, 64);
+	}
+	inline FLinearColor StatusError()
+	{
+		return SRGB(235, 87, 87);
+	}
+	inline FLinearColor StatusOff()
+	{
+		return SRGB(118, 128, 154);
+	}
 	inline FLinearColor ScrimColor()
 	{
 		return FLinearColor(0.0f, 0.0f, 0.02f, 0.5f);

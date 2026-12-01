@@ -42,6 +42,10 @@
 		{
 			"Name": "CameraCapture",
 			"Enabled": true
+		},
+		{
+			"Name": "RemoteControl",
+			"Enabled": true
 		}
 	]
 }

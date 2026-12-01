@@ -4,6 +4,9 @@
 // portrait and in landscape, scrolling when its sections do not fit. A tap on the dimmed area, the
 // close button, Escape or the gamepad's back button closes it.
 //
+// Its Connections section shows, live while it is open, the Remote Control HTTP and WebSocket
+// servers and the RMSS stream server (RammsConnectionStatus): for debugging a link that does not work.
+//
 // It is built in code from URammsSettingsControls, so there is no asset to keep in step, and it reads
 // and writes URammsUserSettings through URammsSettingsSubsystem, which owns it and puts it on the
 // viewport above the HUD.
@@ -14,6 +17,7 @@
 #include "CoreMinimal.h"
 #include "RammsSettingsPanel.generated.h"
 
+class UBorder;
 class UButton;
 class UScrollBox;
 class USizeBox;
@@ -100,11 +104,15 @@ private:
 	void		  BuildContent(UVerticalBox* Sections);
 	UVerticalBox* AddSection(UVerticalBox* Sections, const FText& Title);
 	void		  AddRow(UVerticalBox* Section, const FText& Title, const FText& Description, UWidget* Control, bool bControlBelow);
-	void		  AddInfoRow(UVerticalBox* Section, const FText& Title, const FText& Value);
+	UTextBlock*	  AddInfoRow(UVerticalBox* Section, const FText& Title, const FText& Value);
+	void		  AddStatusRow(UVerticalBox* Section, const FText& Title);
+	void		  AddDivider(UVerticalBox* Section);
 	UTextBlock*	  MakeText(const FText& Text, float Size, FName Typeface, const FLinearColor& Colour, bool bWrap = false);
 	void		  UpdateProjectionHint();
 	void		  UpdateLayout();
 	void		  ApplyShown();
+	/** Read the servers' state again and show it (every StatusInterval while open). */
+	void RefreshConnections();
 
 	UPROPERTY(Transient)
 	TObjectPtr<UButton> Scrim;
@@ -132,6 +140,22 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<URammsSettingsSlider> ScaleControl;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> AddressText;
+
+	// The Connections rows, in RammsConnectionStatus::Describe's order.
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UBorder>> StatusDots;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UTextBlock>> StatusStates;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UTextBlock>> StatusDetails;
+
+	/** Seconds to the next RefreshConnections. */
+	float StatusRefreshIn = 0.0f;
 
 	/** Rows added to the current section so far, for the dividers between them. */
 	int32 RowsInSection = 0;
