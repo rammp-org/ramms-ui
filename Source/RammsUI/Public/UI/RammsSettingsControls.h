@@ -161,6 +161,9 @@ private:
 	void HandleCaptureBegin();
 
 	UFUNCTION()
+	void HandleControllerCaptureBegin();
+
+	UFUNCTION()
 	void HandleCaptureEnd();
 
 	void ShowIndex(int32 Index);
@@ -180,6 +183,10 @@ private:
 	int32					ShownIndex = 0;
 	int32					CommittedIndex = INDEX_NONE;
 	bool					bCapturing = false;
+	/** The capture is the mouse's or a finger's (not a controller's), so losing it ends the drag. */
+	bool bPointerCapture = false;
+	/** How long the slider has been without the capture its drag began with. */
+	float CaptureMissingSeconds = 0.0f;
 	/** Seconds left before a change made without a capture (a key, a touch drag the slider did not
 	 *  capture) is committed; negative: nothing pending. */
 	float PendingCommitSeconds = -1.0f;

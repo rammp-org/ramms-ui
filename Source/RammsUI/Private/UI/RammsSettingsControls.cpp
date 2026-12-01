@@ -270,10 +270,16 @@ void URammsSettingsSlider::NativeOnInitialized()
 	Slider->SetWidgetStyle(Style);
 	Slider->SetIndentHandle(true);
 	Slider->SetStepSize(1.0f);
+	// Steps for a drag too, not only for keys: the thumb lands on a value, and the fill under it.
+	// Set by name: USlider exposes MouseUsesStep to the editor but not as a C++ setter in this engine.
+	if (FBoolProperty* MouseUsesStep = FindFProperty<FBoolProperty>(USlider::StaticClass(), TEXT("MouseUsesStep")))
+	{
+		MouseUsesStep->SetPropertyValue_InContainer(Slider, true);
+	}
 	Slider->OnValueChanged.AddDynamic(this, &URammsSettingsSlider::HandleValueChanged);
 	Slider->OnMouseCaptureBegin.AddDynamic(this, &URammsSettingsSlider::HandleCaptureBegin);
 	Slider->OnMouseCaptureEnd.AddDynamic(this, &URammsSettingsSlider::HandleCaptureEnd);
-	Slider->OnControllerCaptureBegin.AddDynamic(this, &URammsSettingsSlider::HandleCaptureBegin);
+	Slider->OnControllerCaptureBegin.AddDynamic(this, &URammsSettingsSlider::HandleControllerCaptureBegin);
 	Slider->OnControllerCaptureEnd.AddDynamic(this, &URammsSettingsSlider::HandleCaptureEnd);
 	USizeBox* SliderBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
 	// Taller than the thumb, so the whole strip takes a finger, not only the thumb.
@@ -363,19 +369,48 @@ void URammsSettingsSlider::HandleValueChanged(float SliderValue)
 void URammsSettingsSlider::HandleCaptureBegin()
 {
 	bCapturing = true;
+	bPointerCapture = true;
+	PendingCommitSeconds = -1.0f;
+}
+
+void URammsSettingsSlider::HandleControllerCaptureBegin()
+{
+	bCapturing = true;
+	bPointerCapture = false;
 	PendingCommitSeconds = -1.0f;
 }
 
 void URammsSettingsSlider::HandleCaptureEnd()
 {
 	bCapturing = false;
+	bPointerCapture = false;
 	PendingCommitSeconds = -1.0f;
+	// Onto the step it shows, even when that step was already committed (released where it started).
+	if (Slider)
+	{
+		Slider->SetValue(static_cast<float>(ShownIndex));
+	}
 	Commit();
 }
 
 void URammsSettingsSlider::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 {
 	Super::NativeTick(MyGeometry, InDeltaTime);
+	// A pointer capture lost without its end event (the window losing focus mid-drag) still ends
+	// the drag, or the slider would wait for an end that never comes.
+	// A short grace, so a drag whose capture is taken a frame after its begin event is not ended.
+	if (bCapturing && bPointerCapture && Slider && !Slider->HasMouseCapture())
+	{
+		CaptureMissingSeconds += InDeltaTime;
+		if (CaptureMissingSeconds > 0.25f)
+		{
+			HandleCaptureEnd();
+		}
+	}
+	else
+	{
+		CaptureMissingSeconds = 0.0f;
+	}
 	if (PendingCommitSeconds >= 0.0f && !bCapturing)
 	{
 		PendingCommitSeconds -= InDeltaTime;

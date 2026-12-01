@@ -22,6 +22,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "RammsUIEventTypes.h"
 #include "RammsUserSettings.h"
 #include "Subsystems/WorldSubsystem.h"
 #include "RammsSettingsSubsystem.generated.h"
@@ -84,9 +85,23 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
 	void ResetToDefaults();
 
-	/** Apply every setting to the world again (done on start; for anything spawned since). */
+	/** Apply every setting to the world again (done on start). */
 	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
 	void ApplyAll();
+
+	/** The projection method in use: the last one the level or anything else switched to, else the
+	 *  operator's stored choice, else 3D depth (what Map_UI starts with). */
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
+	ERammsProjectionMethod GetProjectionInUse() const;
+
+	/**
+	 * Apply the operator's settings to one object that started after they were applied: called by
+	 * URammsDetectionWorldMarkers::BeginPlay and URammsDetectionWorldLabels::NativeConstruct. Only
+	 * settings the operator moved off their defaults (or changed this session) are pushed, so a
+	 * Blueprint's own values stand while the operator has not asked for anything else.
+	 */
+	void ApplyTo(class URammsDetectionWorldMarkers* Markers) const;
+	void ApplyTo(class URammsDetectionWorldLabels* Labels) const;
 
 	/** A setting changed (its property name on URammsUserSettings); None after a reset. */
 	UPROPERTY(BlueprintAssignable, Category = "RAMMS|Settings")
@@ -102,7 +117,14 @@ public:
 	void NotifyPanelClosed(URammsSettingsPanel* ClosedPanel);
 
 private:
-	void ApplyProjection();
+	/** Send the projection events: when the operator has chosen a method, or always if bForce. */
+	void ApplyProjection(bool bForce = false);
+
+	UFUNCTION()
+	void HandleCustomUIEvent(const FRammsUIEvent& Event);
+
+	/** Whether a setting should be pushed onto objects: off its default, or changed this session. */
+	bool ShouldPush(FName SettingName, bool bIsDefault) const;
 	void ApplyDetections();
 	void ApplyDisplay();
 	void MirrorToPropertyStore();
@@ -114,4 +136,13 @@ private:
 	TObjectPtr<URammsSettingsPanel> Panel;
 
 	FTimerHandle StartApplyTimer;
+
+	/** The method the projection events last switched on, whoever sent them. */
+	TOptional<ERammsProjectionMethod> ProjectionInUse;
+
+	/** Settings changed this session (by name), which are pushed even when back at their default. */
+	TSet<FName> Touched;
+
+	/** Whether this world took a share of the interface size (see RammsSettings::ScaleWorlds). */
+	bool bHoldsScale = false;
 };

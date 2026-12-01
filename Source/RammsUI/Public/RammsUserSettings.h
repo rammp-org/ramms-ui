@@ -42,6 +42,13 @@ public:
 	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Projection")
 	ERammsProjectionMethod ProjectionMethod = ERammsProjectionMethod::Depth3D;
 
+	/**
+	 * Whether the operator has picked a projection method. Until they have, nothing is sent at start
+	 * and the level keeps the method it starts with; the panel shows whichever is in use.
+	 */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Projection")
+	bool bProjectionChosen = false;
+
 	// ── 3D detections ───────────────────────────────────
 
 	/**

@@ -13,6 +13,7 @@ void URammsUserSettings::Save()
 	// GGameUserSettingsIni, explicitly: a bare SaveConfig() writes the file in the editor but not in a
 	// packaged game (as URammsHUDLayoutUserSettings found).
 	SaveConfig(CPF_Config, *GGameUserSettingsIni);
+	GConfig->Flush(false, GGameUserSettingsIni);
 }
 
 void URammsUserSettings::ResetToDefaults()
@@ -21,6 +22,7 @@ void URammsUserSettings::ResetToDefaults()
 	// config), and a fresh one would copy the loaded values from it, not the declared defaults. Keep
 	// these in step with the initializers in the header.
 	ProjectionMethod = ERammsProjectionMethod::Depth3D;
+	bProjectionChosen = false;
 	DetectionBoxHoldSeconds = -1.0f;
 	bFadeAgingDetectionBoxes = true;
 	bShowDetectionLabels = true;

@@ -1,6 +1,7 @@
 // RammsDetectionWorldMarkers.cpp
 
 #include "RammsDetectionWorldMarkers.h"
+#include "RammsSettingsSubsystem.h"
 
 #include "Components/BoxComponent.h"
 #include "Dom/JsonObject.h"
@@ -915,6 +916,13 @@ void URammsDetectionWorldMarkers::BeginPlay()
 {
 	Super::BeginPlay();
 
+	// The operator's hold time and fading, for a component that starts after the settings were
+	// applied (a streamed level, a respawned actor).
+	if (URammsSettingsSubsystem* Settings = URammsSettingsSubsystem::Get(this))
+	{
+		Settings->ApplyTo(this);
+	}
+
 	if (URammsBridgeSubsystem* Bridge = GEngine ? GEngine->GetEngineSubsystem<URammsBridgeSubsystem>() : nullptr)
 	{
 		Bridge->OnDetectedObjectsJson.AddDynamic(this, &URammsDetectionWorldMarkers::HandleDetectedObjectsJson);
@@ -1126,15 +1134,36 @@ void URammsDetectionWorldMarkers::SetDimMarkersWhenStale(bool bDim)
 	}
 }
 
+namespace RammsDetectionHold
+{
+	/**
+	 * How long after a push its ages start running on. Between pushes an object's age is only known to
+	 * grow if the pushes have stopped: counting the time since every push would make an object the
+	 * robot sees on every push (age 0) older than a short hold a frame after each push, and blink its
+	 * box at the push rate. Longer than the producer's push interval, so a live stream never ages;
+	 * short enough that a stream that stops ages its objects almost at once.
+	 */
+	static constexpr double PushGraceSeconds = 1.0;
+
+	/** Slack on the producer's own age, so "hide at once" (0) does not drop an object the producer
+	 *  reports a few hundredths of a second old while looking straight at it. */
+	static constexpr double AgeToleranceSeconds = 0.25;
+} // namespace RammsDetectionHold
+
+double URammsDetectionWorldMarkers::GetHoldAge(float ProducerAgeSeconds, double ReceivedTime) const
+{
+	const UWorld* World = GetWorld();
+	const double  SincePush = World ? FMath::Max(0.0, World->GetTimeSeconds() - ReceivedTime) : 0.0;
+	return ProducerAgeSeconds + FMath::Max(0.0, SincePush - RammsDetectionHold::PushGraceSeconds);
+}
+
 bool URammsDetectionWorldMarkers::IsTooOldToShow(const FRammsDetectionWorldPoint& Point, double ReceivedTime) const
 {
 	if (HideUnseenAfterSeconds < 0.0f || !Point.bHasSecondsSinceDetection)
 	{
 		return false;
 	}
-	const UWorld* World = GetWorld();
-	const double  SincePush = World ? FMath::Max(0.0, World->GetTimeSeconds() - ReceivedTime) : 0.0;
-	return Point.SecondsSinceDetection + SincePush > HideUnseenAfterSeconds;
+	return GetHoldAge(Point.SecondsSinceDetection, ReceivedTime) > HideUnseenAfterSeconds + RammsDetectionHold::AgeToleranceSeconds;
 }
 
 void URammsDetectionWorldMarkers::RemoveMarkersTooOldToShow()
@@ -1146,8 +1175,8 @@ void URammsDetectionWorldMarkers::RemoveMarkersTooOldToShow()
 		{
 			continue; // A marker class of a project's own carries no age to judge it by.
 		}
-		const float Age = Typed->GetSecondsSinceDetection();
-		if (Age >= 0.0f && Age > HideUnseenAfterSeconds)
+		// Judged as ApplyMarkers judges it, from the push's own time (see GetHoldAge).
+		if (IsTooOldToShow(Typed->GetDetection(), WorldPointsReceivedTime))
 		{
 			AgedOutIds.Add(It.Key());
 			It.Value()->Destroy();
@@ -1428,6 +1457,7 @@ void URammsDetectionWorldMarkers::ApplyMarkers()
 		// spawned have to go with it: left alone they freeze at their last positions until EndPlay,
 		// still answering tap traces for detections that may no longer exist.
 		DestroyMarkers();
+		AgedOutIds.Reset();
 		return;
 	}
 	UWorld* World = GetWorld();

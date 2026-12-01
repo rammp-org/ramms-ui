@@ -43,8 +43,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
 	bool IsClosing() const { return bClosing; }
 
-	/** Show the current values (after a reset, or a change made elsewhere). */
-	void SyncFromSettings();
+	/** Show the current values (after a reset, or a change made elsewhere). Instant: the switches
+	 *  jump rather than slide, for when the panel opens. */
+	void SyncFromSettings(bool bInstant = true);
 
 	// For tests and tools: the controls, by setting.
 	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
@@ -79,6 +80,9 @@ protected:
 	virtual FReply NativeOnMouseWheel(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
 	virtual FReply NativeOnTouchStarted(const FGeometry& InGeometry, const FPointerEvent& InGestureEvent) override;
 	virtual FReply NativeOnTouchEnded(const FGeometry& InGeometry, const FPointerEvent& InGestureEvent) override;
+	virtual FReply NativeOnTouchMoved(const FGeometry& InGeometry, const FPointerEvent& InGestureEvent) override;
+	virtual FReply NativeOnMouseMove(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
+	virtual FReply NativeOnMouseButtonDoubleClick(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
 
 private:
 	UFUNCTION()

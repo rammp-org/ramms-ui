@@ -17,6 +17,7 @@
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
+#include "Framework/Application/SlateApplication.h"
 #include "GeneralProjectSettings.h"
 #include "IPAddress.h"
 #include "Misc/App.h"
@@ -221,12 +222,25 @@ void URammsSettingsPanel::NativeOnInitialized()
 		Bar.SetDraggedThumbImage(Thumb(0.44f));
 		Bar.SetThickness(6.0f);
 		Scroll->SetWidgetBarStyle(Bar);
+
+		// No edge shadows: the default style darkens the top and bottom edges whenever there is more
+		// to scroll to, as a square band that shows past the card's rounded corners. The thin bar
+		// already says there is more.
+		FScrollBoxStyle Box = FScrollBoxStyle::GetDefault();
+		Box.SetTopShadowBrush(NoBrush());
+		Box.SetBottomShadowBrush(NoBrush());
+		Box.SetLeftShadowBrush(NoBrush());
+		Box.SetRightShadowBrush(NoBrush());
+		Scroll->SetWidgetStyle(Box);
 	}
 	if (UVerticalBoxSlot* ScrollSlot = Column->AddChildToVerticalBox(Scroll))
 	{
 		// Fill: the card is as tall as its content up to the room the screen has (CardBox's max
 		// height), and the sections scroll inside whatever is left under the header.
 		ScrollSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+		// End the scrolling area above the card's rounded bottom corners, so rows never scroll into
+		// the curve and get cut off square against it.
+		ScrollSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, CardRadius * 0.6f));
 	}
 
 	UVerticalBox* Sections = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("Sections"));
@@ -478,12 +492,15 @@ UTextBlock* URammsSettingsPanel::MakeText(const FText& Text, float Size, FName T
 
 // ── Values ──────────────────────────────────────────────
 
-void URammsSettingsPanel::SyncFromSettings()
+void URammsSettingsPanel::SyncFromSettings(bool bInstant)
 {
 	const URammsUserSettings* Settings = URammsUserSettings::Get();
 	if (ProjectionControl)
 	{
-		ProjectionControl->SetSelectedIndex(static_cast<int32>(Settings->ProjectionMethod));
+		// The method in use, which until the operator picks one is the level's own.
+		const URammsSettingsSubsystem* Subsystem = URammsSettingsSubsystem::Get(this);
+		const ERammsProjectionMethod   Method = Subsystem ? Subsystem->GetProjectionInUse() : Settings->ProjectionMethod;
+		ProjectionControl->SetSelectedIndex(static_cast<int32>(Method));
 	}
 	UpdateProjectionHint();
 	if (HoldControl)
@@ -492,11 +509,11 @@ void URammsSettingsPanel::SyncFromSettings()
 	}
 	if (FadeControl)
 	{
-		FadeControl->SetIsOn(Settings->bFadeAgingDetectionBoxes, true);
+		FadeControl->SetIsOn(Settings->bFadeAgingDetectionBoxes, bInstant);
 	}
 	if (LabelsControl)
 	{
-		LabelsControl->SetIsOn(Settings->bShowDetectionLabels, true);
+		LabelsControl->SetIsOn(Settings->bShowDetectionLabels, bInstant);
 	}
 	if (ScaleControl)
 	{
@@ -529,9 +546,9 @@ void URammsSettingsPanel::UpdateProjectionHint()
 
 void URammsSettingsPanel::HandleSettingChanged(FName SettingName)
 {
-	// A reset (None) or a change made somewhere other than this panel: show what is now set. The
-	// controls the user is touching are already showing it, and setting them again is harmless.
-	SyncFromSettings();
+	// A reset (None) or a change made somewhere other than this panel: show what is now set. Not
+	// instant, so a switch the user just flipped keeps sliding, and one a reset moved slides too.
+	SyncFromSettings(false);
 }
 
 // ── Open / close ────────────────────────────────────────
@@ -617,6 +634,11 @@ void URammsSettingsPanel::NativeTick(const FGeometry& MyGeometry, float InDeltaT
 	{
 		URammsSettingsSubsystem* Settings = URammsSettingsSubsystem::Get(this);
 		RemoveFromParent();
+		// Hand keyboard and gamepad focus back to the game, which had it before the panel took it.
+		if (FSlateApplication::IsInitialized())
+		{
+			FSlateApplication::Get().SetAllUserFocusToGameViewport();
+		}
 		if (Settings)
 		{
 			Settings->NotifyPanelClosed(this);
@@ -702,6 +724,22 @@ FReply URammsSettingsPanel::NativeOnTouchStarted(const FGeometry& InGeometry, co
 }
 
 FReply URammsSettingsPanel::NativeOnTouchEnded(const FGeometry& InGeometry, const FPointerEvent& InGestureEvent)
+{
+	return FReply::Handled();
+}
+
+FReply URammsSettingsPanel::NativeOnTouchMoved(const FGeometry& InGeometry, const FPointerEvent& InGestureEvent)
+{
+	// A drag on the dimmed area or the card must not orbit the camera behind the panel.
+	return FReply::Handled();
+}
+
+FReply URammsSettingsPanel::NativeOnMouseMove(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
+{
+	return FReply::Handled();
+}
+
+FReply URammsSettingsPanel::NativeOnMouseButtonDoubleClick(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
 {
 	return FReply::Handled();
 }

@@ -93,6 +93,7 @@ public:
 	float MaxLabelDistance = 0.0f;
 
 protected:
+	virtual void				NativeConstruct() override;
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual int32				NativePaint(const FPaintArgs& Args, const FGeometry& AllottedGeometry,
 					  const FSlateRect& MyCullingRect, FSlateWindowElementList& OutDrawElements, int32 LayerId,

@@ -490,9 +490,10 @@ public:
 	 * marker for as long as the producer goes on reporting it (the default, and how this worked
 	 * before the setting existed).
 	 *
-	 * The age is the producer's time_since_detection_s, carried on between pushes as
-	 * ARammsDetectionWorldMarker::GetSecondsSinceDetection does, so a box goes when its object has
-	 * been out of sight that long even if the pushes stop. An object with no
+	 * The age is the producer's time_since_detection_s, with 0.25 s of slack. Once a push is more
+	 * than a second old (the pushes have stopped) the age runs on from it, so a box still goes when its
+	 * object has been out of sight that long; it does not run on before that, or an object the robot
+	 * sees on every push would blink out between pushes under a short hold. An object with no
 	 * time_since_detection_s has no age and is never removed by this. A tracked object the producer
 	 * still reports comes back as soon as it is seen again (its age drops below the limit).
 	 *
@@ -689,8 +690,11 @@ private:
 	/** Kept so an extrinsic update can be re-applied without waiting for the next push. */
 	FString LastPayload;
 
-	/** Whether a point is older than HideUnseenAfterSeconds, aged by the time since this push. */
+	/** Whether a point is older than HideUnseenAfterSeconds (see GetHoldAge). */
 	bool IsTooOldToShow(const FRammsDetectionWorldPoint& Point, double ReceivedTime) const;
+
+	/** The producer's age, run on by the time since the push once that is longer than pushes come. */
+	double GetHoldAge(float ProducerAgeSeconds, double ReceivedTime) const;
 
 	/** Destroy the markers whose objects have now gone unseen for HideUnseenAfterSeconds. */
 	void RemoveMarkersTooOldToShow();

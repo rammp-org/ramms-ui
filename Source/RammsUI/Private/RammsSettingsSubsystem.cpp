@@ -30,6 +30,10 @@ namespace RammsSettings
 	 */
 	static TOptional<float> BaseApplicationScale;
 
+	/** Worlds applying the operator's interface size now. The project's value is taken when the first
+	 *  starts and put back when the last goes, so two PIE worlds do not undo each other. */
+	static int32 ScaleWorlds = 0;
+
 	/** Delay after the world starts before the settings are applied: long enough for the level's
 	 *  Blueprints to have bound their custom-event handlers in BeginPlay. */
 	static constexpr float StartApplyDelaySeconds = 0.5f;
@@ -168,6 +172,23 @@ bool URammsSettingsSubsystem::ShouldCreateSubsystem(UObject* Outer) const
 void URammsSettingsSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 {
 	Super::OnWorldBeginPlay(InWorld);
+
+	URammsUserSettings* Settings = URammsUserSettings::Get();
+	if (static_cast<uint8>(Settings->ProjectionMethod) > static_cast<uint8>(ERammsProjectionMethod::Plane))
+	{
+		// A hand-edited or future ini value: one of ours instead of nothing selected.
+		Settings->ProjectionMethod = ERammsProjectionMethod::Depth3D;
+	}
+	if (URammsUISubsystem* UI = InWorld.GetSubsystem<URammsUISubsystem>())
+	{
+		UI->OnCustomUIEvent.AddUniqueDynamic(this, &URammsSettingsSubsystem::HandleCustomUIEvent);
+	}
+
+	if (RammsSettings::ScaleWorlds++ == 0)
+	{
+		RammsSettings::BaseApplicationScale = GetDefault<UUserInterfaceSettings>()->ApplicationScale;
+	}
+	bHoldsScale = true;
 	// Size at once, so the first frame is drawn at it.
 	ApplyDisplay();
 	// The rest once the level's Blueprints have started listening.
@@ -182,12 +203,17 @@ void URammsSettingsSubsystem::Deinitialize()
 		Panel->RemoveFromParent();
 		Panel = nullptr;
 	}
-	// The interface size lives on a global object. Put the project's own back when a world goes, so
-	// leaving a PIE session does not leave the editor's widget previews and the next session at the
-	// operator's size; a game world sets it again as it starts.
-	if (RammsSettings::BaseApplicationScale.IsSet())
+	// The interface size lives on a global object. Put the project's own back when the last world
+	// using it goes, so leaving a PIE session does not leave the editor's widget previews and the
+	// next session at the operator's size, and forget it, so an edit to it between sessions counts.
+	if (bHoldsScale)
 	{
-		GetMutableDefault<UUserInterfaceSettings>()->ApplicationScale = RammsSettings::BaseApplicationScale.GetValue();
+		bHoldsScale = false;
+		if (--RammsSettings::ScaleWorlds == 0 && RammsSettings::BaseApplicationScale.IsSet())
+		{
+			GetMutableDefault<UUserInterfaceSettings>()->ApplicationScale = RammsSettings::BaseApplicationScale.GetValue();
+			RammsSettings::BaseApplicationScale.Reset();
+		}
 	}
 	Super::Deinitialize();
 }
@@ -219,7 +245,9 @@ void URammsSettingsSubsystem::OpenSettings()
 		UE_LOG(LogRammsSettings, Warning, TEXT("No player controller to open the settings panel for."));
 		return;
 	}
-	Panel = CreateWidget<URammsSettingsPanel>(PC, URammsSettingsPanel::StaticClass(), TEXT("RammsSettingsPanel"));
+	// No fixed name: a closed panel can still be alive (awaiting GC) under the same player
+	// controller, and creating another of the same name would be built in place over it.
+	Panel = CreateWidget<URammsSettingsPanel>(PC, URammsSettingsPanel::StaticClass());
 	if (!Panel)
 	{
 		return;
@@ -266,6 +294,7 @@ void URammsSettingsSubsystem::NotifyPanelClosed(URammsSettingsPanel* ClosedPanel
 void URammsSettingsSubsystem::SetProjectionMethod(ERammsProjectionMethod Method)
 {
 	URammsUserSettings::Get()->ProjectionMethod = Method;
+	URammsUserSettings::Get()->bProjectionChosen = true;
 	ApplyProjection();
 	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, ProjectionMethod));
 }
@@ -301,12 +330,26 @@ void URammsSettingsSubsystem::SetInterfaceScale(float Scale)
 void URammsSettingsSubsystem::ResetToDefaults()
 {
 	URammsUserSettings::Get()->ResetToDefaults();
-	ApplyAll();
+	// Every setting counts as changed: back at its default, it still has to be put back on the
+	// objects the old values were pushed onto.
+	for (TFieldIterator<FProperty> It(URammsUserSettings::StaticClass()); It; ++It)
+	{
+		Touched.Add(It->GetFName());
+	}
+	// Reset is an explicit ask, so the projection goes back to 3D depth (what Map_UI starts with)
+	// even though no method counts as chosen any more.
+	ApplyProjection(true);
+	ApplyDetections();
+	ApplyDisplay();
 	Changed(NAME_None);
 }
 
 void URammsSettingsSubsystem::Changed(FName SettingName)
 {
+	if (!SettingName.IsNone())
+	{
+		Touched.Add(SettingName);
+	}
 	URammsUserSettings::Get()->Save();
 	MirrorToPropertyStore();
 	OnSettingsChanged.Broadcast(SettingName);
@@ -322,10 +365,59 @@ void URammsSettingsSubsystem::ApplyAll()
 	MirrorToPropertyStore();
 }
 
-void URammsSettingsSubsystem::ApplyProjection()
+ERammsProjectionMethod URammsSettingsSubsystem::GetProjectionInUse() const
+{
+	if (ProjectionInUse.IsSet())
+	{
+		return ProjectionInUse.GetValue();
+	}
+	const URammsUserSettings* Settings = URammsUserSettings::Get();
+	return Settings->bProjectionChosen ? Settings->ProjectionMethod : ERammsProjectionMethod::Depth3D;
+}
+
+void URammsSettingsSubsystem::HandleCustomUIEvent(const FRammsUIEvent& Event)
+{
+	// Only a method being switched ON says which one is in use; the offs come with every switch.
+	if (!Event.bEnabled)
+	{
+		return;
+	}
+	TOptional<ERammsProjectionMethod> Method;
+	if (Event.EventName == TEXT("3DProjectionEnabled"))
+	{
+		Method = ERammsProjectionMethod::Depth3D;
+	}
+	else if (Event.EventName == TEXT("PlanarProjectionEnabled"))
+	{
+		Method = ERammsProjectionMethod::Plane;
+	}
+	else if (Event.EventName == TEXT("EllipsoidalProjectionEnabled"))
+	{
+		Method = ERammsProjectionMethod::Ellipsoid;
+	}
+	if (!Method.IsSet() || ProjectionInUse == Method)
+	{
+		return;
+	}
+	ProjectionInUse = Method;
+	// Switched by something else (another control, the robot's side): an operator who chose a method
+	// keeps the one now in use, rather than having the panel and the next start put the old one back.
+	URammsUserSettings* Settings = URammsUserSettings::Get();
+	if (Settings->bProjectionChosen && Settings->ProjectionMethod != Method.GetValue())
+	{
+		Settings->ProjectionMethod = Method.GetValue();
+		Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, ProjectionMethod));
+	}
+	else
+	{
+		OnSettingsChanged.Broadcast(GET_MEMBER_NAME_CHECKED(URammsUserSettings, ProjectionMethod));
+	}
+}
+
+void URammsSettingsSubsystem::ApplyProjection(bool bForce)
 {
 	URammsUISubsystem* UI = GetWorld() ? GetWorld()->GetSubsystem<URammsUISubsystem>() : nullptr;
-	if (!UI)
+	if (!UI || !(bForce || URammsUserSettings::Get()->bProjectionChosen))
 	{
 		return;
 	}
@@ -362,23 +454,56 @@ void URammsSettingsSubsystem::ApplyProjection()
 	}
 }
 
+bool URammsSettingsSubsystem::ShouldPush(FName SettingName, bool bIsDefault) const
+{
+	return !bIsDefault || Touched.Contains(SettingName);
+}
+
+void URammsSettingsSubsystem::ApplyTo(URammsDetectionWorldMarkers* Markers) const
+{
+	if (!Markers)
+	{
+		return;
+	}
+	const URammsUserSettings* Settings = URammsUserSettings::Get();
+	if (ShouldPush(GET_MEMBER_NAME_CHECKED(URammsUserSettings, DetectionBoxHoldSeconds), Settings->DetectionBoxHoldSeconds < 0.0f))
+	{
+		Markers->SetHideUnseenAfterSeconds(Settings->DetectionBoxHoldSeconds);
+	}
+	if (ShouldPush(GET_MEMBER_NAME_CHECKED(URammsUserSettings, bFadeAgingDetectionBoxes), Settings->bFadeAgingDetectionBoxes))
+	{
+		Markers->SetDimMarkersWhenStale(Settings->bFadeAgingDetectionBoxes);
+	}
+}
+
+void URammsSettingsSubsystem::ApplyTo(URammsDetectionWorldLabels* Labels) const
+{
+	if (!Labels)
+	{
+		return;
+	}
+	const URammsUserSettings* Settings = URammsUserSettings::Get();
+	if (ShouldPush(GET_MEMBER_NAME_CHECKED(URammsUserSettings, bShowDetectionLabels), Settings->bShowDetectionLabels))
+	{
+		Labels->SetVisibility(Settings->bShowDetectionLabels ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+	}
+}
+
 void URammsSettingsSubsystem::ApplyDetections()
 {
-	const URammsUserSettings* Settings = URammsUserSettings::Get();
-	const UWorld*			  World = GetWorld();
+	const UWorld* World = GetWorld();
 	for (TObjectIterator<URammsDetectionWorldMarkers> It; It; ++It)
 	{
 		if (It->GetWorld() == World && !It->IsTemplate())
 		{
-			It->SetHideUnseenAfterSeconds(Settings->DetectionBoxHoldSeconds);
-			It->SetDimMarkersWhenStale(Settings->bFadeAgingDetectionBoxes);
+			ApplyTo(*It);
 		}
 	}
 	for (TObjectIterator<URammsDetectionWorldLabels> It; It; ++It)
 	{
 		if (It->GetWorld() == World && !It->IsTemplate())
 		{
-			It->SetVisibility(Settings->bShowDetectionLabels ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+			ApplyTo(*It);
 		}
 	}
 }
@@ -390,6 +515,8 @@ void URammsSettingsSubsystem::ApplyDisplay()
 	{
 		RammsSettings::BaseApplicationScale = UISettings->ApplicationScale;
 	}
+	// Always set, default or not: it is a multiplier on the project's own value, so at 1 it is the
+	// project's value, and nothing else in the HUD owns it.
 	UISettings->ApplicationScale = RammsSettings::BaseApplicationScale.GetValue() * URammsUserSettings::Get()->InterfaceScale;
 }
 
