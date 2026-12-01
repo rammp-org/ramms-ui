@@ -183,9 +183,11 @@ TSharedRef<SWidget> URammsSettingsButton::RebuildWidget()
 
 	MyButton = SNew(SButton)
 				   .ButtonStyle(&ButtonStyle)
-				   // Precise: a finger that lands on the gear and slides off it is not a tap.
-				   .ClickMethod(EButtonClickMethod::PreciseClick)
-				   .TouchMethod(EButtonTouchMethod::PreciseTap)
+				   // Down and up: pressed when the finger lands, clicked when it lifts over the gear, so a
+				   // touchscreen finger's few pixels of drift do not cancel it (a precise tap would) and a
+				   // finger that slides off still does not count.
+				   .ClickMethod(EButtonClickMethod::DownAndUp)
+				   .TouchMethod(EButtonTouchMethod::DownAndUp)
 				   .IsFocusable(false)
 				   .HAlign(HAlign_Center)
 				   .VAlign(VAlign_Center)

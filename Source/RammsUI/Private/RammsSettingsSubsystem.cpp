@@ -11,7 +11,9 @@
 #include "RammsDetectionWorldMarkers.h"
 #include "RammsUIEventTypes.h"
 #include "RammsUISubsystem.h"
+#include "Containers/Ticker.h"
 #include "TimerManager.h"
+#include "Types/ReflectionMetadata.h"
 #include "UI/RammsDetectionWorldLabels.h"
 #include "UI/RammsSettingsPanel.h"
 #include "UObject/UObjectIterator.h"
@@ -85,6 +87,86 @@ namespace RammsSettings
 		TapAbsolute(World, Geometry.LocalToAbsolute(Pixel / FMath::Max(Geometry.Scale, KINDA_SMALL_NUMBER)));
 	}
 
+	/**
+	 * Log what a touch or click at a point of the game viewport (its pixels) would hit: Slate's hit-test
+	 * path there, leaf first, each widget with its type, its UMG name and asset (where Slate knows them),
+	 * its visibility and its size. An event goes to the leaf and bubbles up the path until a widget
+	 * handles it; the game viewport (SViewport) last, which is where a drag orbits the camera.
+	 */
+	static void LogWidgetsAt(UWorld* World, const FVector2D& Pixel)
+	{
+		TSharedPtr<SViewport> ViewportWidget = World && World->GetGameViewport() ? World->GetGameViewport()->GetGameViewportWidget() : nullptr;
+		if (!ViewportWidget.IsValid() || !FSlateApplication::IsInitialized())
+		{
+			return;
+		}
+		const FGeometry&   Geometry = ViewportWidget->GetTickSpaceGeometry();
+		const FVector2D	   Screen = Geometry.LocalToAbsolute(Pixel / FMath::Max(Geometry.Scale, KINDA_SMALL_NUMBER));
+		FSlateApplication& Slate = FSlateApplication::Get();
+		const FWidgetPath  Path = Slate.LocateWindowUnderMouse(Screen, Slate.GetInteractiveTopLevelWindows(), false, 0);
+		UE_LOG(LogRammsSettings, Display, TEXT("ramms.UI.WidgetsAt %.0f %.0f: %d widgets, leaf first"), Pixel.X, Pixel.Y, Path.Widgets.Num());
+		for (int32 Index = Path.Widgets.Num() - 1; Index >= 0; --Index)
+		{
+			const FArrangedWidget& Arranged = Path.Widgets[Index];
+			const SWidget&		   Widget = Arranged.Widget.Get();
+			const FVector2D		   Size = Arranged.Geometry.GetAbsoluteSize();
+			UE_LOG(LogRammsSettings, Display, TEXT("  %s  %s  [%s]  %.0fx%.0f"), *Widget.GetTypeAsString(), *FReflectionMetaData::GetWidgetDebugInfo(&Widget),
+				*Widget.GetVisibility().ToString(), Size.X, Size.Y);
+		}
+	}
+
+	/** A game viewport pixel as an absolute (desktop) Slate position; false without a viewport. */
+	static bool ViewportPixelToAbsolute(UWorld* World, const FVector2D& Pixel, FVector2D& OutScreen)
+	{
+		TSharedPtr<SViewport> ViewportWidget = World && World->GetGameViewport() ? World->GetGameViewport()->GetGameViewportWidget() : nullptr;
+		if (!ViewportWidget.IsValid())
+		{
+			return false;
+		}
+		const FGeometry& Geometry = ViewportWidget->GetTickSpaceGeometry();
+		OutScreen = Geometry.LocalToAbsolute(Pixel / FMath::Max(Geometry.Scale, KINDA_SMALL_NUMBER));
+		return true;
+	}
+
+	/**
+	 * Drag one finger from one viewport pixel to another over Seconds, through Slate's touch events
+	 * (started, a move every frame, ended), as a touchscreen delivers them: for testing what a drag
+	 * on the HUD reaches, such as the orbit camera behind it.
+	 */
+	static void TouchDrag(UWorld* World, const FVector2D& FromPixel, const FVector2D& ToPixel, float Seconds)
+	{
+		FVector2D From, To;
+		if (!FSlateApplication::IsInitialized() || !ViewportPixelToAbsolute(World, FromPixel, From) || !ViewportPixelToAbsolute(World, ToPixel, To))
+		{
+			return;
+		}
+		TSharedPtr<SWindow> Window = World->GetGameViewport()->GetWindow();
+		if (!Window.IsValid())
+		{
+			return;
+		}
+		constexpr uint32 Finger = 0;
+		FSlateApplication::Get().ProcessTouchStartedEvent(Window->GetNativeWindow(), FPointerEvent(0, Finger, From, From, 1.0f, true));
+		const double Start = FPlatformTime::Seconds();
+		FVector2D	 Last = From;
+		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([From, To, Seconds, Start, Last](float) mutable {
+			if (!FSlateApplication::IsInitialized())
+			{
+				return false;
+			}
+			const double	Alpha = FMath::Clamp((FPlatformTime::Seconds() - Start) / FMath::Max(Seconds, 0.01f), 0.0, 1.0);
+			const FVector2D At = FMath::Lerp(From, To, Alpha);
+			FSlateApplication::Get().ProcessTouchMovedEvent(FPointerEvent(0, Finger, At, Last, 1.0f, true));
+			Last = At;
+			if (Alpha >= 1.0)
+			{
+				FSlateApplication::Get().ProcessTouchEndedEvent(FPointerEvent(0, Finger, At, At, 0.0f, true));
+				return false;
+			}
+			return true;
+		}));
+	}
+
 	/** Click the centre of the laid-out widget called Name in this world (the largest, if several). */
 	static void TapWidget(UWorld* World, const FName Name)
 	{
@@ -140,6 +222,25 @@ namespace RammsSettings
 			if (Args.Num() >= 1)
 			{
 				TapWidget(World, FName(*Args[0]));
+			}
+		}));
+
+	static FAutoConsoleCommandWithWorldAndArgs WidgetsAtCommand(
+		TEXT("ramms.UI.WidgetsAt"), TEXT("ramms.UI.WidgetsAt X Y: log the widgets a touch at game viewport pixel (X, Y) would hit, leaf first."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World) {
+			if (Args.Num() >= 2)
+			{
+				LogWidgetsAt(World, FVector2D(FCString::Atof(*Args[0]), FCString::Atof(*Args[1])));
+			}
+		}));
+
+	static FAutoConsoleCommandWithWorldAndArgs TouchDragCommand(
+		TEXT("ramms.UI.TouchDrag"), TEXT("ramms.UI.TouchDrag X0 Y0 X1 Y1 [Seconds]: drag a finger across the game viewport (pixels), through Slate's touch events."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World) {
+			if (Args.Num() >= 4)
+			{
+				TouchDrag(World, FVector2D(FCString::Atof(*Args[0]), FCString::Atof(*Args[1])), FVector2D(FCString::Atof(*Args[2]), FCString::Atof(*Args[3])),
+					Args.Num() >= 5 ? FCString::Atof(*Args[4]) : 0.6f);
 			}
 		}));
 

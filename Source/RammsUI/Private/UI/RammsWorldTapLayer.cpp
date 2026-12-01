@@ -2,14 +2,57 @@
 
 #include "Blueprint/SlateBlueprintLibrary.h"
 #include "Blueprint/WidgetTree.h"
+#include "Components/Button.h"
 #include "Components/CanvasPanel.h"
 #include "Components/PrimitiveComponent.h"
+#include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
+#include "Framework/Application/IInputProcessor.h"
+#include "Framework/Application/SlateApplication.h"
 #include "GameFramework/Actor.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "InputCoreTypes.h"
 #include "RammsWorldTappable.h"
+#include "Widgets/SViewport.h"
+
+/**
+ * Sees every pointer move and release in Slate, before any widget does, and consumes none: so the
+ * layer learns how a press it handed to the scene ended even though the viewport captured it.
+ */
+class FRammsBackgroundTapWatcher : public IInputProcessor
+{
+public:
+	explicit FRammsBackgroundTapWatcher(URammsWorldTapLayer* InLayer)
+		: Layer(InLayer)
+	{
+	}
+
+	virtual void Tick(const float DeltaTime, FSlateApplication& SlateApp, TSharedRef<ICursor> Cursor) override {}
+
+	virtual bool HandleMouseMoveEvent(FSlateApplication& SlateApp, const FPointerEvent& MouseEvent) override
+	{
+		if (URammsWorldTapLayer* L = Layer.Get())
+		{
+			L->TrackBackgroundPress(MouseEvent);
+		}
+		return false;
+	}
+
+	virtual bool HandleMouseButtonUpEvent(FSlateApplication& SlateApp, const FPointerEvent& MouseEvent) override
+	{
+		if (URammsWorldTapLayer* L = Layer.Get())
+		{
+			L->EndBackgroundPress(MouseEvent);
+		}
+		return false;
+	}
+
+	virtual const TCHAR* GetDebugName() const override { return TEXT("RammsBackgroundTapWatcher"); }
+
+private:
+	TWeakObjectPtr<URammsWorldTapLayer> Layer;
+};
 
 URammsWorldTapLayer::URammsWorldTapLayer(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
@@ -30,6 +73,98 @@ void URammsWorldTapLayer::NativePreConstruct()
 	if (Current == ESlateVisibility::SelfHitTestInvisible || Current == ESlateVisibility::HitTestInvisible)
 	{
 		SetVisibility(ESlateVisibility::Visible);
+	}
+}
+
+void URammsWorldTapLayer::NativeConstruct()
+{
+	Super::NativeConstruct();
+
+	// The background button is the nearest button this layer sits inside (W_RAMMS_UI's BTN_Back).
+	BackgroundButton.Reset();
+	for (UPanelWidget* Parent = GetParent(); Parent; Parent = Parent->GetParent())
+	{
+		if (UButton* Button = Cast<UButton>(Parent))
+		{
+			BackgroundButton = Button;
+			break;
+		}
+	}
+
+	if (!TapWatcher.IsValid() && FSlateApplication::IsInitialized() && !IsDesignTime())
+	{
+		TapWatcher = MakeShared<FRammsBackgroundTapWatcher>(this);
+		FSlateApplication::Get().RegisterInputPreProcessor(TapWatcher);
+	}
+}
+
+void URammsWorldTapLayer::NativeDestruct()
+{
+	if (TapWatcher.IsValid() && FSlateApplication::IsInitialized())
+	{
+		FSlateApplication::Get().UnregisterInputPreProcessor(TapWatcher);
+	}
+	TapWatcher.Reset();
+	PendingPointer = INDEX_NONE;
+	Super::NativeDestruct();
+}
+
+FReply URammsWorldTapLayer::PassToScene(const FPointerEvent& PointerEvent, bool bTouch)
+{
+	const UWorld*		 World = GetWorld();
+	UGameViewportClient* GameViewport = World ? World->GetGameViewport() : nullptr;
+	TSharedPtr<SViewport> Viewport = GameViewport ? GameViewport->GetGameViewportWidget() : nullptr;
+	if (!bPassPressesToScene || !Viewport.IsValid())
+	{
+		return FReply::Unhandled();
+	}
+
+	// The viewport's own geometry, since it turns the press into viewport pixels from it. Its reply
+	// may capture the pointer to the viewport, which Slate can honour: the viewport is on this
+	// press's widget path, as the root of the HUD's whole tree.
+	const FGeometry& ViewportGeometry = Viewport->GetTickSpaceGeometry();
+	FReply			 Reply = bTouch ? Viewport->OnTouchStarted(ViewportGeometry, PointerEvent) : Viewport->OnMouseButtonDown(ViewportGeometry, PointerEvent);
+	if (!Reply.IsEventHandled())
+	{
+		// Nothing in the game wanted it: let it bubble up to the background button as before.
+		return FReply::Unhandled();
+	}
+
+	// It might be a tap on the background, which the background button should still get.
+	if (BackgroundButton.IsValid() && (bTouch || PointerEvent.GetEffectingButton() == EKeys::LeftMouseButton))
+	{
+		PendingPointer = static_cast<int32>(PointerEvent.GetPointerIndex());
+		bPendingTouch = bTouch;
+		PendingStart = PointerEvent.GetScreenSpacePosition();
+		PendingTime = FPlatformTime::Seconds();
+		PendingTravel = 0.0f;
+	}
+	return Reply;
+}
+
+void URammsWorldTapLayer::TrackBackgroundPress(const FPointerEvent& PointerEvent)
+{
+	if (PendingPointer != INDEX_NONE && static_cast<int32>(PointerEvent.GetPointerIndex()) == PendingPointer && PointerEvent.IsTouchEvent() == bPendingTouch)
+	{
+		PendingTravel = FMath::Max(PendingTravel, static_cast<float>(FVector2D::Distance(PointerEvent.GetScreenSpacePosition(), PendingStart)));
+	}
+}
+
+void URammsWorldTapLayer::EndBackgroundPress(const FPointerEvent& PointerEvent)
+{
+	if (PendingPointer == INDEX_NONE || static_cast<int32>(PointerEvent.GetPointerIndex()) != PendingPointer || PointerEvent.IsTouchEvent() != bPendingTouch)
+	{
+		return;
+	}
+	PendingPointer = INDEX_NONE;
+	TrackBackgroundPress(PointerEvent);
+
+	// The slop is in Slate units; the event's positions are desktop pixels.
+	const float DPIScale = GetCachedGeometry().Scale > 0.0f ? GetCachedGeometry().Scale : 1.0f;
+	const bool	bTap = PendingTravel <= BackgroundTapSlop * DPIScale && FPlatformTime::Seconds() - PendingTime <= BackgroundTapSeconds;
+	if (bTap && BackgroundButton.IsValid() && BackgroundButton->GetIsEnabled())
+	{
+		BackgroundButton->OnClicked.Broadcast();
 	}
 }
 
@@ -203,8 +338,16 @@ FReply URammsWorldTapLayer::NativeOnMouseButtonDown(const FGeometry& InGeometry,
 		}
 	}
 
-	// Unhandled on purpose: it bubbles up to the HUD's background button, so tapping empty space
-	// still does what it did before this layer existed.
+	// A touch got here as the mouse fallback of a touch press nobody handled, PassToScene included
+	// (bPassPressesToScene off, or no viewport): let it bubble on to the background button.
+	if (!InMouseEvent.IsTouchEvent())
+	{
+		const FReply Reply = PassToScene(InMouseEvent, false);
+		if (Reply.IsEventHandled())
+		{
+			return Reply;
+		}
+	}
 	return Super::NativeOnMouseButtonDown(InGeometry, InMouseEvent);
 }
 
@@ -214,6 +357,11 @@ FReply URammsWorldTapLayer::NativeOnTouchStarted(const FGeometry& InGeometry, co
 	if (ScreenPositionFromPointer(InTouchEvent, ScreenPosition) && TapAtScreenPosition(ScreenPosition))
 	{
 		return FReply::Handled();
+	}
+	const FReply Reply = PassToScene(InTouchEvent, true);
+	if (Reply.IsEventHandled())
+	{
+		return Reply;
 	}
 	return Super::NativeOnTouchStarted(InGeometry, InTouchEvent);
 }

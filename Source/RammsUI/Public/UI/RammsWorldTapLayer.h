@@ -13,11 +13,20 @@
 // everything else in it. A press reaches it first, it traces the view, and:
 //
 //   - it hit something implementing IRammsWorldTappable  -> call the interface, return Handled.
-//   - it hit nothing tappable                            -> return Unhandled.
+//   - it hit nothing tappable                            -> hand the press to the game viewport.
 //
-// Unhandled bubbles UP to the ancestor button, so tapping empty space still goes Back and every
-// UMG control above this layer still takes its own presses first. Both behaviours survive; neither
-// has to know about the other.
+// Handing it on is what lets the 3D scene be dragged (the orbit camera) from under the HUD. An
+// unhandled press would bubble up to the background button, and Slate bubbles through every
+// ancestor whatever its own hit-test visibility, so the button would take it and capture the
+// pointer: the viewport would never see the touch begin or the drag that follows. So the layer
+// passes the press to the viewport's own handler and returns its reply (and the capture it asks
+// for), exactly as if no HUD were there; the moves and the release then reach the viewport too.
+//
+// The background button still gets its tap. A watcher on Slate's input sees the release of a
+// press the layer handed on, and when it was a tap -- it moved less than BackgroundTapSlop and
+// lasted less than BackgroundTapSeconds -- the layer fires that button's OnClicked, so tapping
+// empty space still closes the engine panel and the portal. A drag only orbits. Every UMG control
+// above this layer still takes its own presses first.
 //
 // Z-ORDER IS THE WHOLE INSTALLATION. "Above the background button, below the rest of the UI" is
 // only expressible INSIDE the HUD's own tree -- a widget added to the player screen is either in
@@ -57,6 +66,22 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Interaction")
 	TEnumAsByte<ECollisionChannel> TapChannel = ECC_Visibility;
 
+	/**
+	 * Hand a press that reaches nothing tappable to the game viewport, so the scene behind the HUD
+	 * can be dragged (the orbit camera). Off: such a press bubbles up to the HUD's background
+	 * button, as before, and nothing behind the HUD can be dragged.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Interaction")
+	bool bPassPressesToScene = true;
+
+	/** A press handed to the scene that moves less than this (Slate units) and ... */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Interaction", meta = (ClampMin = "0"))
+	float BackgroundTapSlop = 24.0f;
+
+	/** ... ends within this many seconds is a tap, and clicks the HUD's background button. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Interaction", meta = (ClampMin = "0"))
+	float BackgroundTapSeconds = 0.5f;
+
 	/** How far into the scene a tap reaches, in Unreal units. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Interaction")
 	float TapTraceDistance = 100000.0f;
@@ -94,6 +119,8 @@ public:
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual void				NativePreConstruct() override;
+	virtual void				NativeConstruct() override;
+	virtual void				NativeDestruct() override;
 	virtual FReply				NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
 	virtual FReply				NativeOnTouchStarted(const FGeometry& InGeometry, const FPointerEvent& InTouchEvent) override;
 
@@ -102,4 +129,26 @@ protected:
 
 	/** The interface implementer a hit stands for: the component if it implements it, else the actor. */
 	static UObject* ResolveTappable(const FHitResult& Hit);
+
+private:
+	friend class FRammsBackgroundTapWatcher;
+
+	/** Give a press to the game viewport's own handler and return its reply; Unhandled if there is none. */
+	FReply PassToScene(const FPointerEvent& PointerEvent, bool bTouch);
+
+	// The watcher's calls: a move or release of a pointer, any widget's.
+	void TrackBackgroundPress(const FPointerEvent& PointerEvent);
+	void EndBackgroundPress(const FPointerEvent& PointerEvent);
+
+	/** The button this layer sits in (W_RAMMS_UI's BTN_Back), whose click a background tap fires. */
+	TWeakObjectPtr<class UButton> BackgroundButton;
+
+	TSharedPtr<class FRammsBackgroundTapWatcher> TapWatcher;
+
+	/** The press handed to the scene that could still be a tap: its pointer, start, time and travel. */
+	int32	  PendingPointer = INDEX_NONE;
+	bool	  bPendingTouch = false;
+	FVector2D PendingStart = FVector2D::ZeroVector;
+	double	  PendingTime = 0.0;
+	float	  PendingTravel = 0.0f;
 };

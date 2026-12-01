@@ -376,6 +376,18 @@ All widgets inherit from **`URammsBaseWidget`** (`UUserWidget`), which provides:
 
 ---
 
+## The 3D scene under the HUD — `URammsWorldTapLayer`
+
+`W_RAMMS_UI`'s root is a full-screen button, `BTN_Back`: a tap on the background closes the engine panel or the camera portal. A button handles every press that reaches it and captures the pointer, and Slate bubbles a press through every ancestor whatever its hit-test visibility. So without help, nothing behind the HUD gets a press at all: no world taps, and no drag for the orbit camera.
+
+`URammsWorldTapLayer` sits inside that button, as the first child of the HUD's overlay, so a press on the scene reaches it before anything else:
+
+- **On something tappable** (`IRammsWorldTappable`: the 3D markers): it traces the view, calls the interface and keeps the press.
+- **On nothing tappable:** it hands the press to the game viewport's own handler and returns its reply, as if no HUD were there. The moves and release that follow reach the viewport too, so a drag orbits the camera. `bPassPressesToScene` off restores the old bubbling to `BTN_Back`.
+- **A tap on the background** (one that moved less than `BackgroundTapSlop` and ended within `BackgroundTapSeconds`) also fires `BTN_Back`'s click. A Slate input watcher sees the release even though the viewport captured it. So tapping empty space still closes the panel or the portal, and a drag only orbits.
+
+Presses on the HUD's own widgets (buttons, panels, the open portal) are theirs as before.
+
 ## Settings panel — `URammsSettingsSubsystem`
 
 The gear at the right of the top bar (`URammsSettingsButton`, in `RAMMS_StatusBar`) opens a settings panel over the whole HUD. It works in portrait and in landscape: the full width less a margin in portrait, a centred column in landscape, as tall as its content up to the screen less a margin, scrolling beyond that. A tap on the dimmed area, the close button, Escape or the gamepad's back button closes it. It goes on the viewport at Z-order 500, above `W_RAMMS_UI`, so an engine panel (`RAMMS_Panel`) that slides in while it is open stays under it.
@@ -404,7 +416,7 @@ The panel also shows the version and the engine, and has **Reset all settings**.
 - **Reading them from a Blueprint:** each value is mirrored into the property store as `Settings.ProjectionMethod`, `Settings.DetectionBoxHoldSeconds`, `Settings.FadeAgingDetectionBoxes`, `Settings.ShowDetectionLabels` and `Settings.InterfaceScale`, and `URammsSettingsSubsystem::OnSettingsChanged` fires with the setting's name.
 - **Changing them from code:** `URammsSettingsSubsystem` has a setter for each, plus `OpenSettings`, `CloseSettings`, `ToggleSettings` and `ResetToDefaults`.
 - **Adding a setting:** a property on `URammsUserSettings`, a setter and an `Apply` step on the subsystem, and a row in `URammsSettingsPanel::BuildContent`. The panel's controls are `URammsSettingsSwitch`, `URammsSettingsSegmented` and `URammsSettingsSlider`.
-- **Console:** `ramms.Settings.Open`, `ramms.Settings.Close` and `ramms.Connections`. Outside Shipping, `ramms.UI.Tap X Y` and `ramms.UI.TapWidget Name` click the viewport through Slate, for scripted UI tests.
+- **Console:** `ramms.Settings.Open`, `ramms.Settings.Close` and `ramms.Connections`. Outside Shipping, for scripted UI tests and touch debugging: `ramms.UI.Tap X Y` and `ramms.UI.TapWidget Name` click the viewport through Slate; `ramms.UI.TouchDrag X0 Y0 X1 Y1 [Seconds]` drags a finger through Slate's touch events; `ramms.UI.WidgetsAt X Y` logs the widgets a touch at a viewport pixel would hit, leaf first, with their names, visibility and size.
 
 ## Event Bus — `URammsUISubsystem`
 
