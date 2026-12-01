@@ -392,6 +392,8 @@ Presses on the HUD's own widgets (buttons, panels, the open portal) are theirs a
 
 The gear at the right of the top bar (`URammsSettingsButton`, in `RAMMS_StatusBar`) opens a settings panel over the whole HUD. It works in portrait and in landscape: the full width less a margin in portrait, a centred column in landscape, as tall as its content up to the screen less a margin, scrolling beyond that. A tap on the dimmed area, the close button, Escape or the gamepad's back button closes it. It goes on the viewport at Z-order 500, above `W_RAMMS_UI`, so an engine panel (`RAMMS_Panel`) that slides in while it is open stays under it.
 
+The top bar (`RAMMS_StatusBar`) fits its row at any interface size. The arm and chair status texts take the room that is left, end in an ellipsis when it runs out, and stay at the left and right edges. Between them, the scene camera toggle is a camera icon (`/RammsUI/UI/Icons/T_camera-outline`, white like the gear) on a fixed-size button, and the gear keeps its place at the right. Before, every item in the row took its full width, so at a size above 100% the row ran off a portrait screen and the gear went with it.
+
 | Setting | What it does |
 |---|---|
 | **Projection method**: 3D depth, Ellipsoid, Plane | Sends `3DProjectionEnabled` / `PlanarProjectionEnabled` / `EllipsoidalProjectionEnabled`, the events `BP_MobileDisplay` (PGM) and `BP_CameraProjection` (the plane and ellipsoid meshes) handle. Until the operator picks one nothing is sent and the level keeps its own; the panel shows the method in use, whoever switched it, and a choice follows a switch made elsewhere |
