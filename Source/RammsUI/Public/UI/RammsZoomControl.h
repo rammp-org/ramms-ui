@@ -8,6 +8,9 @@
 // The slider is as long as the screen leaves room for under the top bar. On a short screen
 // (landscape at a large interface size) the card goes beside the button instead of over it.
 //
+// While the slider is open, a press anywhere but on its card or the button closes it (and goes on
+// to whatever it landed on, so a drag on the scene still orbits and a HUD button still works).
+//
 // It drives the view target through URammsCameraZoomLibrary (IRammsCameraZoom), shows only while
 // there is a camera to zoom, and follows the camera's zoom while the slider is not being dragged,
 // so a pinch or a double-tap drag moves it too.
@@ -56,6 +59,8 @@ public:
 
 protected:
 	virtual void   NativeOnInitialized() override;
+	virtual void   NativeConstruct() override;
+	virtual void   NativeDestruct() override;
 	virtual void   NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
 	// Presses on the card around the controls stop here: unhandled, they would reach the game
 	// viewport under this widget and orbit the camera.
@@ -65,6 +70,11 @@ protected:
 	virtual FReply NativeOnMouseWheel(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
 
 private:
+	friend class FRammsZoomOutsidePressWatcher;
+
+	/** A press somewhere on screen (desktop pixels): closes the slider when it is off the card and the button. */
+	void HandlePressAnywhere(const FVector2D& ScreenPosition);
+
 	UFUNCTION()
 	void HandleButtonClicked();
 
@@ -119,6 +129,9 @@ private:
 	/** The root height last laid out for, and whether the card is beside the button. */
 	float LaidOutHeight = 0.0f;
 	bool  bSide = false;
+
+	/** Sees every press in Slate, before any widget, and consumes none. */
+	TSharedPtr<class FRammsZoomOutsidePressWatcher> PressWatcher;
 
 	bool bSliderOpen = false;
 	bool bButtonShown = false;

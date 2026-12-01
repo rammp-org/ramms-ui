@@ -15,6 +15,8 @@
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
+#include "Framework/Application/IInputProcessor.h"
+#include "Framework/Application/SlateApplication.h"
 #include "RammsCameraZoom.h"
 #include "RammsSettingsTheme.h"
 
@@ -82,6 +84,37 @@ namespace RammsZoomControlPrivate
 } // namespace RammsZoomControlPrivate
 
 using namespace RammsZoomControlPrivate;
+
+/** Tells the zoom control about every press (a touch's too: Slate routes touch starts through here). */
+class FRammsZoomOutsidePressWatcher : public IInputProcessor
+{
+public:
+	explicit FRammsZoomOutsidePressWatcher(URammsZoomControl* InControl)
+		: Control(InControl)
+	{
+	}
+
+	virtual void Tick(const float DeltaTime, FSlateApplication& SlateApp, TSharedRef<ICursor> Cursor) override {}
+
+	virtual bool HandleMouseButtonDownEvent(FSlateApplication& SlateApp, const FPointerEvent& MouseEvent) override
+	{
+		if (URammsZoomControl* C = Control.Get())
+		{
+			C->HandlePressAnywhere(MouseEvent.GetScreenSpacePosition());
+		}
+		return false;
+	}
+
+	virtual bool HandleMouseButtonDoubleClickEvent(FSlateApplication& SlateApp, const FPointerEvent& MouseEvent) override
+	{
+		return HandleMouseButtonDownEvent(SlateApp, MouseEvent);
+	}
+
+	virtual const TCHAR* GetDebugName() const override { return TEXT("RammsZoomOutsidePressWatcher"); }
+
+private:
+	TWeakObjectPtr<URammsZoomControl> Control;
+};
 
 void URammsZoomControl::NativeOnInitialized()
 {
@@ -197,6 +230,43 @@ void URammsZoomControl::NativeOnInitialized()
 	PlaceIn(Column, Card, FMargin(0.0f, 0.0f, 0.0f, Gap));
 	PlaceIn(Column, Button, FMargin(0.0f));
 	UpdateButtonLook();
+}
+
+void URammsZoomControl::NativeConstruct()
+{
+	Super::NativeConstruct();
+	if (!PressWatcher.IsValid() && FSlateApplication::IsInitialized() && !IsDesignTime())
+	{
+		PressWatcher = MakeShared<FRammsZoomOutsidePressWatcher>(this);
+		FSlateApplication::Get().RegisterInputPreProcessor(PressWatcher);
+	}
+}
+
+void URammsZoomControl::NativeDestruct()
+{
+	if (PressWatcher.IsValid() && FSlateApplication::IsInitialized())
+	{
+		FSlateApplication::Get().UnregisterInputPreProcessor(PressWatcher);
+	}
+	PressWatcher.Reset();
+	Super::NativeDestruct();
+}
+
+void URammsZoomControl::HandlePressAnywhere(const FVector2D& ScreenPosition)
+{
+	if (!bSliderOpen)
+	{
+		return;
+	}
+	// On the card, or the button (which toggles it itself): the slider stays.
+	for (const UWidget* Inside : { static_cast<const UWidget*>(SliderCard.Get()), static_cast<const UWidget*>(Button.Get()) })
+	{
+		if (Inside && Inside->GetCachedWidget().IsValid() && Inside->GetCachedGeometry().IsUnderLocation(ScreenPosition))
+		{
+			return;
+		}
+	}
+	SetSliderOpen(false);
 }
 
 void URammsZoomControl::PlaceIn(UPanelWidget* Parent, UWidget* Child, const FMargin& ChildPadding)
