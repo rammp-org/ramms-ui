@@ -964,6 +964,12 @@ void URammsDetectionWorldMarkers::TickComponent(
 		Reresolve();
 	}
 
+	// Ages keep running between pushes, so a box can run out of time with no push to notice it.
+	if (HideUnseenAfterSeconds >= 0.0f && !Markers.IsEmpty())
+	{
+		RemoveMarkersTooOldToShow();
+	}
+
 	if (!bDrawDebugMarkers || WorldPoints.IsEmpty())
 	{
 		return;
@@ -1094,7 +1100,60 @@ void URammsDetectionWorldMarkers::AddCameraStreams(const FString& StreamID)
 void URammsDetectionWorldMarkers::SetDetectedObjectsJson(const FString& DetectedObjectsJson)
 {
 	LastPayload = DetectedObjectsJson;
+	// When this payload arrived, not when it was last resolved: a camera moving re-resolves the same
+	// payload, and the ages it carries have kept running since it came in.
+	const UWorld* World = GetWorld();
+	WorldPointsReceivedTime = World ? World->GetTimeSeconds() : 0.0;
 	Reresolve();
+}
+
+void URammsDetectionWorldMarkers::SetHideUnseenAfterSeconds(float Seconds)
+{
+	HideUnseenAfterSeconds = Seconds;
+	// Lowering it removes boxes now; raising it brings back the ones still in the last push.
+	ApplyMarkers();
+}
+
+void URammsDetectionWorldMarkers::SetDimMarkersWhenStale(bool bDim)
+{
+	DimMarkersOverride = bDim;
+	for (const TPair<FName, TObjectPtr<AActor>>& Entry : Markers)
+	{
+		if (ARammsDetectionWorldMarker* Typed = Cast<ARammsDetectionWorldMarker>(Entry.Value.Get()))
+		{
+			Typed->bDimWhenStale = bDim;
+		}
+	}
+}
+
+bool URammsDetectionWorldMarkers::IsTooOldToShow(const FRammsDetectionWorldPoint& Point, double ReceivedTime) const
+{
+	if (HideUnseenAfterSeconds < 0.0f || !Point.bHasSecondsSinceDetection)
+	{
+		return false;
+	}
+	const UWorld* World = GetWorld();
+	const double  SincePush = World ? FMath::Max(0.0, World->GetTimeSeconds() - ReceivedTime) : 0.0;
+	return Point.SecondsSinceDetection + SincePush > HideUnseenAfterSeconds;
+}
+
+void URammsDetectionWorldMarkers::RemoveMarkersTooOldToShow()
+{
+	for (auto It = Markers.CreateIterator(); It; ++It)
+	{
+		const ARammsDetectionWorldMarker* Typed = Cast<ARammsDetectionWorldMarker>(It.Value().Get());
+		if (!Typed)
+		{
+			continue; // A marker class of a project's own carries no age to judge it by.
+		}
+		const float Age = Typed->GetSecondsSinceDetection();
+		if (Age >= 0.0f && Age > HideUnseenAfterSeconds)
+		{
+			AgedOutIds.Add(It.Key());
+			It.Value()->Destroy();
+			It.RemoveCurrent();
+		}
+	}
 }
 
 void URammsDetectionWorldMarkers::HandleDetectedObjectsJson(const FString& DetectedObjectsJson)
@@ -1377,13 +1436,20 @@ void URammsDetectionWorldMarkers::ApplyMarkers()
 		return;
 	}
 
-	// Every push is the full list, so anything absent from it is gone.
+	// Every push is the full list, so anything absent from it is gone. So is anything the robot has
+	// not seen for longer than the operator wants old boxes kept (HideUnseenAfterSeconds).
 	TSet<FName> Seen;
+	AgedOutIds.Reset();
 	for (const FRammsDetectionWorldPoint& Point : WorldPoints)
 	{
 		if (Point.InstanceId.IsNone())
 		{
 			continue; // Without an id there is nothing to key a persistent marker on.
+		}
+		if (IsTooOldToShow(Point, WorldPointsReceivedTime))
+		{
+			AgedOutIds.Add(Point.InstanceId);
+			continue;
 		}
 		Seen.Add(Point.InstanceId);
 
@@ -1407,7 +1473,13 @@ void URammsDetectionWorldMarkers::ApplyMarkers()
 		// told only where to stand would keep the extent of whatever it was first seen as.
 		if (ARammsDetectionWorldMarker* Typed = Cast<ARammsDetectionWorldMarker>(Marker))
 		{
+			if (DimMarkersOverride.IsSet())
+			{
+				Typed->bDimWhenStale = DimMarkersOverride.GetValue();
+			}
 			Typed->SetDetection(Point);
+			// The age runs from when the payload arrived, not from this re-resolve of it.
+			Typed->SetDetectionReceivedTime(WorldPointsReceivedTime);
 		}
 		else
 		{

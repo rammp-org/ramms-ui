@@ -12,6 +12,7 @@
 #include "RammsDetectionWorldMarkers.h"
 #include "UI/RammsCompassLibrary.h"
 #include "UI/RammsDetectionPOI.h"
+#include "UObject/UObjectIterator.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogRammsDetectionPOI, Log, All);
 
@@ -142,6 +143,16 @@ TSet<FName> URammsDetectionPOILayer::CollectWorldMarkedIds() const
 		if (Marker.IsValid() && Marker->GetWorld() == World && !Marker->GetDetection().InstanceId.IsNone())
 		{
 			Ids.Add(Marker->GetDetection().InstanceId);
+		}
+	}
+	// And the objects whose box was taken down because the robot has not seen them for longer than
+	// the operator keeps boxes (URammsDetectionWorldMarkers::HideUnseenAfterSeconds): without this,
+	// a box that timed out would hand its object straight back here as a flat POI.
+	for (TObjectIterator<URammsDetectionWorldMarkers> It; It; ++It)
+	{
+		if (It->GetWorld() == World && !It->IsTemplate())
+		{
+			Ids.Append(It->GetAgedOutIds());
 		}
 	}
 	return Ids;
