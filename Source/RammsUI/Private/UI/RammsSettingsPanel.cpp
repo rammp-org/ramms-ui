@@ -131,8 +131,9 @@ void URammsSettingsPanel::NativeOnInitialized()
 	// whole HUD, which is what keeps a tap on it from reaching the scene or the HUD underneath.
 	Scrim = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), TEXT("Scrim"));
 	Scrim->SetStyle(FlatButton(ScrimColor(), ScrimColor(), ScrimColor(), 0.0f));
-	Scrim->SetClickMethod(EButtonClickMethod::PreciseClick);
-	Scrim->SetTouchMethod(EButtonTouchMethod::PreciseTap);
+	// Down and up, like the close button: a precise tap is cancelled by a finger's drift.
+	Scrim->SetClickMethod(EButtonClickMethod::DownAndUp);
+	Scrim->SetTouchMethod(EButtonTouchMethod::DownAndUp);
 	Scrim->OnClicked.AddDynamic(this, &URammsSettingsPanel::HandleScrimClicked);
 	if (UOverlaySlot* ScrimSlot = Root->AddChildToOverlay(Scrim))
 	{
@@ -179,13 +180,15 @@ void URammsSettingsPanel::NativeOnInitialized()
 	}
 	UButton* CloseButton = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), TEXT("CloseButton"));
 	CloseButton->SetStyle(FlatButton(FLinearColor(1, 1, 1, 0.08f), FLinearColor(1, 1, 1, 0.16f), FLinearColor(1, 1, 1, 0.24f), 999.0f));
-	CloseButton->SetClickMethod(EButtonClickMethod::PreciseClick);
-	CloseButton->SetTouchMethod(EButtonTouchMethod::PreciseTap);
+	// Down and up: on a touchscreen a finger drifts a few pixels while it presses, which cancels a
+	// precise tap. The header is not in the scroll box, so nothing here needs a precise one.
+	CloseButton->SetClickMethod(EButtonClickMethod::DownAndUp);
+	CloseButton->SetTouchMethod(EButtonTouchMethod::DownAndUp);
 	CloseButton->SetToolTipText(LOCTEXT("CloseTooltip", "Close"));
 	CloseButton->OnClicked.AddDynamic(this, &URammsSettingsPanel::HandleCloseClicked);
 	USizeBox* CloseBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
-	CloseBox->SetWidthOverride(72.0f);
-	CloseBox->SetHeightOverride(72.0f);
+	CloseBox->SetWidthOverride(88.0f);
+	CloseBox->SetHeightOverride(88.0f);
 	URammsSettingsIcon* CloseIcon = WidgetTree->ConstructWidget<URammsSettingsIcon>(URammsSettingsIcon::StaticClass());
 	CloseIcon->Shape = ERammsSettingsIconShape::Close;
 	CloseIcon->IconSize = 30.0f;
