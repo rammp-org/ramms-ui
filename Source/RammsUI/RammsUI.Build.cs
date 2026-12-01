@@ -52,9 +52,14 @@ public class RammsUI : ModuleRules
 				"Json",          // FJsonObject/FJsonSerializer used by StreamCameraBridge
 				"JsonUtilities", // FJsonObjectConverter used by RammsJsonLibrary
 				"Sockets",       // URammsSettingsPanel shows the device's IP addresses
-				"EngineSettings" // UGeneralProjectSettings: the version URammsSettingsPanel shows
+				"EngineSettings", // UGeneralProjectSettings: the version URammsSettingsPanel shows
+				"HTTPServer"      // FHttpServerRequest: RammsConnectionStatus counts Remote Control's requests
 			}
 			);
+
+		// RammsConnectionStatus reads Remote Control's servers through IWebRemoteControlModule, a module
+		// interface found at run time (FModuleManager::GetModulePtr): its header only, nothing linked.
+		PrivateIncludePathModuleNames.Add("WebRemoteControl");
 
 		if (Target.IsInPlatformGroup(UnrealPlatformGroup.Linux))
 		{

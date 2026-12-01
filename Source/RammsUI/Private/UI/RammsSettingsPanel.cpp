@@ -23,6 +23,7 @@
 #include "Misc/App.h"
 #include "Misc/ConfigCacheIni.h"
 #include "Misc/EngineVersion.h"
+#include "RammsConnectionStatus.h"
 #include "RammsSettingsSubsystem.h"
 #include "RammsSettingsTheme.h"
 #include "RammsUserSettings.h"
@@ -73,19 +74,22 @@ namespace RammsSettingsPanelPrivate
 		return Found.IsEmpty() ? LOCTEXT("NoAddress", "Not connected").ToString() : FString::Join(Found, TEXT("\n"));
 	}
 
-	/** The Remote Control ports this build serves on, from its config, else the engine's defaults. */
-	static FString RemoteControlPorts()
+	/** How often the Connections rows are read again while the panel is open, in seconds. */
+	constexpr float StatusInterval = 0.5f;
+
+	static FLinearColor StatusColour(RammsConnectionStatus::EState State)
 	{
-		int32		  Http = 30010;
-		int32		  WebSocket = 30020;
-		const TCHAR*  Section = TEXT("/Script/RemoteControlCommon.RemoteControlSettings");
-		const FString File = GConfig ? GConfig->GetConfigFilename(TEXT("RemoteControl")) : FString();
-		if (GConfig && !File.IsEmpty())
+		switch (State)
 		{
-			GConfig->GetInt(Section, TEXT("RemoteControlHttpServerPort"), Http, File);
-			GConfig->GetInt(Section, TEXT("RemoteControlWebSocketServerPort"), WebSocket, File);
+			case RammsConnectionStatus::EState::Active:
+				return StatusActive();
+			case RammsConnectionStatus::EState::Idle:
+				return StatusIdle();
+			case RammsConnectionStatus::EState::Error:
+				return StatusError();
+			default:
+				return StatusOff();
 		}
-		return FString::Printf(TEXT("HTTP %d  ·  WebSocket %d"), Http, WebSocket);
 	}
 
 	static FString VersionText()
@@ -336,13 +340,22 @@ void URammsSettingsPanel::BuildContent(UVerticalBox* Sections)
 			LOCTEXT("ScaleDesc", "Makes text, buttons and panels larger or smaller. Applies when you let go."), ScaleControl, true);
 	}
 
+	// ── Connections: where to reach this device, and what is listening and connected
+	{
+		UVerticalBox* Section = AddSection(Sections, LOCTEXT("ConnectionsSection", "Connections"));
+		AddressText = AddInfoRow(Section, LOCTEXT("AddressTitle", "IP address"), FText::FromString(LocalAddresses()));
+		for (const RammsConnectionStatus::FRow& Row : RammsConnectionStatus::Describe(this))
+		{
+			AddStatusRow(Section, Row.Title);
+		}
+		RefreshConnections();
+	}
+
 	// ── About
 	{
 		UVerticalBox* Section = AddSection(Sections, LOCTEXT("AboutSection", "About"));
 		AddInfoRow(Section, LOCTEXT("VersionTitle", "Version"), FText::FromString(VersionText()));
 		AddInfoRow(Section, LOCTEXT("EngineTitle", "Engine"), FText::FromString(EngineText()));
-		AddInfoRow(Section, LOCTEXT("AddressTitle", "IP address"), FText::FromString(LocalAddresses()));
-		AddInfoRow(Section, LOCTEXT("RemoteTitle", "Remote Control"), FText::FromString(RemoteControlPorts()));
 	}
 
 	// ── Reset
@@ -385,20 +398,27 @@ UVerticalBox* URammsSettingsPanel::AddSection(UVerticalBox* Sections, const FTex
 	return Rows;
 }
 
+void URammsSettingsPanel::AddDivider(UVerticalBox* Section)
+{
+	// A line between rows of a section, none above its first.
+	if (RowsInSection++ == 0)
+	{
+		return;
+	}
+	USizeBox* Line = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+	Line->SetHeightOverride(2.0f);
+	UBorder* LineFill = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
+	LineFill->SetBrush(RoundedBrush(Divider(), 0.0f));
+	Line->SetContent(LineFill);
+	if (UVerticalBoxSlot* LineSlot = Section->AddChildToVerticalBox(Line))
+	{
+		LineSlot->SetPadding(FMargin(32.0f, 0.0f));
+	}
+}
+
 void URammsSettingsPanel::AddRow(UVerticalBox* Section, const FText& Title, const FText& Description, UWidget* Control, bool bControlBelow)
 {
-	if (RowsInSection++ > 0)
-	{
-		USizeBox* Line = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
-		Line->SetHeightOverride(2.0f);
-		UBorder* LineFill = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
-		LineFill->SetBrush(RoundedBrush(Divider(), 0.0f));
-		Line->SetContent(LineFill);
-		if (UVerticalBoxSlot* LineSlot = Section->AddChildToVerticalBox(Line))
-		{
-			LineSlot->SetPadding(FMargin(32.0f, 0.0f));
-		}
-	}
+	AddDivider(Section);
 
 	UVerticalBox* Words = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 	Words->AddChildToVerticalBox(MakeText(Title, RowTitleSize, TEXT("Medium"), TextPrimary(), true));
@@ -445,20 +465,9 @@ void URammsSettingsPanel::AddRow(UVerticalBox* Section, const FText& Title, cons
 	}
 }
 
-void URammsSettingsPanel::AddInfoRow(UVerticalBox* Section, const FText& Title, const FText& Value)
+UTextBlock* URammsSettingsPanel::AddInfoRow(UVerticalBox* Section, const FText& Title, const FText& Value)
 {
-	if (RowsInSection++ > 0)
-	{
-		USizeBox* Line = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
-		Line->SetHeightOverride(2.0f);
-		UBorder* LineFill = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
-		LineFill->SetBrush(RoundedBrush(Divider(), 0.0f));
-		Line->SetContent(LineFill);
-		if (UVerticalBoxSlot* LineSlot = Section->AddChildToVerticalBox(Line))
-		{
-			LineSlot->SetPadding(FMargin(32.0f, 0.0f));
-		}
-	}
+	AddDivider(Section);
 	// The name keeps its width and the value takes the rest, wrapping there: a value is the long
 	// part (a version string, several addresses), a name never is.
 	UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
@@ -478,6 +487,58 @@ void URammsSettingsPanel::AddInfoRow(UVerticalBox* Section, const FText& Title, 
 	{
 		RowSlot->SetPadding(FMargin(32.0f, 24.0f, 32.0f, 24.0f));
 	}
+	return ValueText;
+}
+
+void URammsSettingsPanel::AddStatusRow(UVerticalBox* Section, const FText& Title)
+{
+	AddDivider(Section);
+
+	// A dot, the server's name and its state on one line; the port and what is connected or
+	// arriving under them, lined up with the name. The words say everything the dot does.
+	constexpr float Dot = 18.0f;
+	constexpr float DotGap = 18.0f;
+	UHorizontalBox* Head = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+
+	USizeBox* DotBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+	DotBox->SetWidthOverride(Dot);
+	DotBox->SetHeightOverride(Dot);
+	UBorder* DotFill = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
+	DotFill->SetBrush(RoundedBrush(FLinearColor::White, Dot * 0.5f));
+	DotFill->SetBrushColor(StatusOff());
+	DotBox->SetContent(DotFill);
+	if (UHorizontalBoxSlot* DotSlot = Head->AddChildToHorizontalBox(DotBox))
+	{
+		DotSlot->SetVerticalAlignment(VAlign_Center);
+		DotSlot->SetPadding(FMargin(0.0f, 0.0f, DotGap, 0.0f));
+	}
+	if (UHorizontalBoxSlot* TitleSlot = Head->AddChildToHorizontalBox(MakeText(Title, RowTitleSize, TEXT("Medium"), TextPrimary(), true)))
+	{
+		TitleSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+		TitleSlot->SetVerticalAlignment(VAlign_Center);
+	}
+	UTextBlock* State = MakeText(FText::GetEmpty(), RowDescriptionSize + 2.0f, TEXT("Medium"), TextPrimary());
+	if (UHorizontalBoxSlot* StateSlot = Head->AddChildToHorizontalBox(State))
+	{
+		StateSlot->SetVerticalAlignment(VAlign_Center);
+		StateSlot->SetPadding(FMargin(24.0f, 0.0f, 0.0f, 0.0f));
+	}
+
+	UTextBlock*	  Detail = MakeText(FText::GetEmpty(), RowDescriptionSize, TEXT("Light"), TextSecondary(), true);
+	UVerticalBox* Row = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
+	Row->AddChildToVerticalBox(Head);
+	if (UVerticalBoxSlot* DetailSlot = Row->AddChildToVerticalBox(Detail))
+	{
+		DetailSlot->SetPadding(FMargin(Dot + DotGap, 6.0f, 0.0f, 0.0f));
+	}
+	if (UVerticalBoxSlot* RowSlot = Section->AddChildToVerticalBox(Row))
+	{
+		RowSlot->SetPadding(FMargin(32.0f, 24.0f, 32.0f, 26.0f));
+	}
+
+	StatusDots.Add(DotFill);
+	StatusStates.Add(State);
+	StatusDetails.Add(Detail);
 }
 
 UTextBlock* URammsSettingsPanel::MakeText(const FText& Text, float Size, FName Typeface, const FLinearColor& Colour, bool bWrap)
@@ -544,6 +605,17 @@ void URammsSettingsPanel::UpdateProjectionHint()
 	}
 }
 
+void URammsSettingsPanel::RefreshConnections()
+{
+	const TArray<RammsConnectionStatus::FRow> Rows = RammsConnectionStatus::Describe(this);
+	for (int32 Index = 0; Index < Rows.Num() && Index < StatusStates.Num(); ++Index)
+	{
+		StatusDots[Index]->SetBrushColor(RammsSettingsPanelPrivate::StatusColour(Rows[Index].State));
+		StatusStates[Index]->SetText(Rows[Index].StateText);
+		StatusDetails[Index]->SetText(Rows[Index].Detail);
+	}
+}
+
 void URammsSettingsPanel::HandleSettingChanged(FName SettingName)
 {
 	// A reset (None) or a change made somewhere other than this panel: show what is now set. Not
@@ -576,6 +648,13 @@ void URammsSettingsPanel::Open()
 {
 	bClosing = false;
 	SyncFromSettings();
+	// The address may have changed since the panel was built (a network joined).
+	if (AddressText)
+	{
+		AddressText->SetText(FText::FromString(RammsSettingsPanelPrivate::LocalAddresses()));
+	}
+	RefreshConnections();
+	StatusRefreshIn = RammsSettingsPanelPrivate::StatusInterval;
 	if (Scroll)
 	{
 		Scroll->ScrollToStart();
@@ -622,6 +701,11 @@ void URammsSettingsPanel::NativeTick(const FGeometry& MyGeometry, float InDeltaT
 {
 	Super::NativeTick(MyGeometry, InDeltaTime);
 	UpdateLayout();
+	if (!bClosing && (StatusRefreshIn -= InDeltaTime) <= 0.0f)
+	{
+		StatusRefreshIn = RammsSettingsPanelPrivate::StatusInterval;
+		RefreshConnections();
+	}
 
 	const float Target = bClosing ? 0.0f : 1.0f;
 	if (Shown != Target)
