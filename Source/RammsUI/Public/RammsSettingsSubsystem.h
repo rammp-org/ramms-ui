@@ -8,10 +8,15 @@
 //   - projection method: the 3DProjectionEnabled / PlanarProjectionEnabled /
 //     EllipsoidalProjectionEnabled custom UI events, the same ones WBP_VisualizationControls sends
 //     and BP_MobileDisplay (PGM) and BP_CameraProjection (the plane and ellipsoid meshes) handle;
+//   - 3D depth (PGM) limits: the OnPGMStretchChanged / OnPGMMinDepthChanged / OnPGMMaxDepthChanged
+//     events, which WBP_VisualizationControls sends too and BP_MobileDisplay hands to its
+//     URammsCameraProjectionManager;
 //   - 3D boxes: HideUnseenAfterSeconds and SetDimMarkersWhenStale on every
 //     URammsDetectionWorldMarkers, and the visibility of every URammsDetectionWorldLabels;
 //   - interface size: UUserInterfaceSettings::ApplicationScale, which the game viewport's DPI scale
-//     is multiplied by every frame, so the whole UI resizes at once.
+//     is multiplied by every frame, so the whole UI resizes at once;
+//   - the zoom button: a URammsZoomControl on the viewport, which this owns, like the panel.
+//     Double-tap-and-drag zoom is read by URammsWorldTapLayer as it happens.
 // Every value is also mirrored into URammsUISubsystem's property store under "Settings.<Name>", so a
 // Blueprint can read one without knowing this class.
 //
@@ -28,7 +33,9 @@
 #include "RammsSettingsSubsystem.generated.h"
 
 class APlayerController;
+class URammsCameraProjectionManager;
 class URammsSettingsPanel;
+class URammsZoomControl;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnRammsSettingChanged, FName, SettingName);
 
@@ -81,6 +88,24 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
 	void SetInterfaceScale(float Scale);
 
+	/** The 3D depth mesh's longest triangle edge, in cm. */
+	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
+	void SetPGMMaxEdgeStretch(float CM);
+
+	/** Depth nearer than this (cm) is ignored by the 3D depth mesh. */
+	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
+	void SetPGMMinDepth(float CM);
+
+	/** Depth farther than this (cm) is ignored by the 3D depth mesh. */
+	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
+	void SetPGMMaxDepth(float CM);
+
+	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
+	void SetShowZoomButton(bool bShow);
+
+	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
+	void SetDoubleTapDragZoom(bool bEnable);
+
 	/** Every setting back to its default, saved and applied. */
 	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
 	void ResetToDefaults();
@@ -93,6 +118,20 @@ public:
 	 *  operator's stored choice, else 3D depth (what Map_UI starts with). */
 	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
 	ERammsProjectionMethod GetProjectionInUse() const;
+
+	/**
+	 * The 3D depth limits in use, in cm: each the operator's if they set it, else the scene's own (its
+	 * URammsCameraProjectionManager's), else that class's default.
+	 */
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
+	void GetPGMInUse(float& MaxEdgeStretchCM, float& MinDepthCM, float& MaxDepthCM) const;
+
+	/** The zoom button, while it is on the viewport. */
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
+	URammsZoomControl* GetZoomControl() const { return ZoomControl; }
+
+	/** Viewport Z-order of the zoom button: above the HUD (0), below the panel. */
+	static constexpr int32 ZoomControlZOrder = 100;
 
 	/**
 	 * Apply the operator's settings to one object that started after they were applied: called by
@@ -120,6 +159,15 @@ private:
 	/** Send the projection events: when the operator has chosen a method, or always if bForce. */
 	void ApplyProjection(bool bForce = false);
 
+	/** Send the 3D depth limits the operator set; after a reset, the scene's own ones back. */
+	void ApplyPGM();
+
+	/** Put the zoom button on the viewport, or take it off, as the setting says. */
+	void ApplyZoom();
+
+	/** The scene's projection manager (the one drawing the 3D depth mesh, if several). */
+	URammsCameraProjectionManager* FindProjectionManager() const;
+
 	UFUNCTION()
 	void HandleCustomUIEvent(const FRammsUIEvent& Event);
 
@@ -134,6 +182,13 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<URammsSettingsPanel> Panel;
+
+	UPROPERTY(Transient)
+	TObjectPtr<URammsZoomControl> ZoomControl;
+
+	/** The scene's own 3D depth limits (stretch, min, max), taken before the first push: what a reset
+	 *  puts back. */
+	TOptional<FVector3f> PGMBaseline;
 
 	FTimerHandle StartApplyTimer;
 

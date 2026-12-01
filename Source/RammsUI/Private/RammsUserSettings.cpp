@@ -23,10 +23,15 @@ void URammsUserSettings::ResetToDefaults()
 	// these in step with the initializers in the header.
 	ProjectionMethod = ERammsProjectionMethod::Depth3D;
 	bProjectionChosen = false;
+	PGMMaxEdgeStretchCM = -1.0f;
+	PGMMinDepthCM = -1.0f;
+	PGMMaxDepthCM = -1.0f;
 	DetectionBoxHoldSeconds = -1.0f;
 	bFadeAgingDetectionBoxes = true;
 	bShowDetectionLabels = true;
 	InterfaceScale = 1.0f;
+	bShowZoomButton = true;
+	bDoubleTapDragZoom = true;
 }
 
 const TArray<float>& URammsUserSettings::GetHoldSteps()
@@ -34,5 +39,26 @@ const TArray<float>& URammsUserSettings::GetHoldSteps()
 	// Fine steps where a difference shows (a box lingering 2 s or 5 s), coarse ones beyond, and
 	// "always" last, so one slider covers both a tight cut-off and the old behaviour.
 	static const TArray<float> Steps = { 0.0f, 1.0f, 2.0f, 3.0f, 5.0f, 10.0f, 15.0f, 20.0f, 30.0f, 45.0f, 60.0f, 90.0f, 120.0f, -1.0f };
+	return Steps;
+}
+
+const TArray<float>& URammsUserSettings::GetPGMStretchSteps()
+{
+	// Fine where the depth camera's own noise sits (a few cm), coarse beyond: at a metre or more
+	// nearly nothing is dropped any more.
+	static const TArray<float> Steps = { 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 8.0f, 10.0f, 12.0f, 15.0f, 20.0f, 25.0f, 30.0f, 40.0f, 50.0f, 75.0f, 100.0f, 150.0f, 200.0f };
+	return Steps;
+}
+
+const TArray<float>& URammsUserSettings::GetPGMMinDepthSteps()
+{
+	// Up to 1 m and the far limit's from 1.5 m, so the near limit can never pass the far one.
+	static const TArray<float> Steps = { 0.0f, 5.0f, 10.0f, 15.0f, 20.0f, 30.0f, 40.0f, 50.0f, 60.0f, 80.0f, 100.0f };
+	return Steps;
+}
+
+const TArray<float>& URammsUserSettings::GetPGMMaxDepthSteps()
+{
+	static const TArray<float> Steps = { 150.0f, 200.0f, 250.0f, 300.0f, 400.0f, 500.0f, 600.0f, 800.0f, 1000.0f, 1200.0f, 1500.0f, 2000.0f };
 	return Steps;
 }

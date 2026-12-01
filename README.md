@@ -386,7 +386,18 @@ All widgets inherit from **`URammsBaseWidget`** (`UUserWidget`), which provides:
 - **On nothing tappable:** it hands the press to the game viewport's own handler and returns its reply, as if no HUD were there. The moves and release that follow reach the viewport too, so a drag orbits the camera. `bPassPressesToScene` off restores the old bubbling to `BTN_Back`.
 - **A tap on the background** (one that moved less than `BackgroundTapSlop` and ended within `BackgroundTapSeconds`) also fires `BTN_Back`'s click. A Slate input watcher sees the release even though the viewport captured it. So tapping empty space still closes the panel or the portal, and a drag only orbits.
 
+- **Double-tap and drag zooms** the camera, for anyone who cannot pinch: a tap on the scene, then a press within `DoubleTapSeconds` (0.35 s) and `DoubleTapSlop` (80 units) of it, starts a zoom instead of an orbit. That press is not handed to the scene; the layer keeps the pointer, and sliding down zooms in and up zooms out, as in map apps, `ZoomDragSpan` (600 units) for the whole range. It is on while `bDoubleTapDragZoom` and the operator's setting are, and the view target can zoom (see below). While it is, a background tap's click waits `DoubleTapSeconds` and is dropped when the tap turns out to be the first of a double-tap, so a zoom never closes the portal under it.
+
 Presses on the HUD's own widgets (buttons, panels, the open portal) are theirs as before.
+
+## Zoom without a pinch — `IRammsCameraZoom`
+
+A camera the operator can zoom from the HUD implements `IRammsCameraZoom` (`GetCameraZoom`, `SetCameraZoom`, `ResetCameraZoom`; 0 is all the way out, 1 all the way in), on itself or on a component. `URammsCameraZoomLibrary` finds it on the first player's view target and calls it. Two controls use it:
+
+- **Double-tap and drag** on the scene (`URammsWorldTapLayer`, above).
+- **The zoom button** (`URammsZoomControl`): a round magnifier at the bottom right of the scene that opens a slider over it (top is in, bottom out), with + and - for a tenth of the range at a time and Reset for the camera's starting zoom. The slider zooms as it moves, and follows the camera while it is not being dragged, so a pinch or a double-tap drag moves it too. It is as long as the screen leaves room for under the top bar; on a short screen (landscape at a large interface size) the card goes beside the button. `URammsSettingsSubsystem` puts it on the viewport at Z-order 100 (above the HUD, below the settings panel) while the "Zoom button" setting is on, and it shows only while the view target can zoom.
+
+A project whose cameras are Blueprints of their own can adapt them with a C++ component rather than by editing them: RammpUI's `URammpCameraZoomComponent` forwards to its cameras' `BPI_Zoomable`.
 
 ## Settings panel — `URammsSettingsSubsystem`
 
@@ -397,9 +408,13 @@ The top bar (`RAMMS_StatusBar`) fits its row at any interface size. The arm and 
 | Setting | What it does |
 |---|---|
 | **Projection method**: 3D depth, Ellipsoid, Plane | Sends `3DProjectionEnabled` / `PlanarProjectionEnabled` / `EllipsoidalProjectionEnabled`, the events `BP_MobileDisplay` (PGM) and `BP_CameraProjection` (the plane and ellipsoid meshes) handle. Until the operator picks one nothing is sent and the level keeps its own; the panel shows the method in use, whoever switched it, and a choice follows a switch made elsewhere |
+| **3D edge limit**: 1 cm to 2 m (shown for 3D depth only) | Sends `OnPGMStretchChanged`, which `BP_MobileDisplay` hands to `URammsCameraProjectionManager::SetMaxEdgeStretch`: the 3D depth mesh drops a triangle with an edge longer than this, the surface stretched across a jump in depth |
+| **3D nearest depth**: 0 to 1 m, **3D farthest depth**: 1.5 m to 20 m (3D depth only) | Send `OnPGMMinDepthChanged` / `OnPGMMaxDepthChanged` (`SetMinDepth` / `SetMaxDepth`): depth outside them is left out of the mesh. Until the operator moves one of these three, nothing is sent and the panel shows the scene's own value (the projection manager's); Reset sends the scene's values back. A value set elsewhere (`WBP_VisualizationControls`, the robot's side) becomes the operator's, as for the method |
 | **Keep boxes after last seen**: 0 s to 120 s, or Always | `URammsDetectionWorldMarkers::HideUnseenAfterSeconds`: a 3D box goes once its object's `time_since_detection_s` passes it (with 0.25 s of slack), and the 2D POI layer leaves the object out too. The age runs on between pushes only once a push is more than 1 s old, so a box the robot sees on every push never blinks out between them. Always (the default) keeps boxes for as long as the producer reports them |
 | **Fade boxes as they age** | `bDimWhenStale` on every marker |
 | **Box labels** | Shows or hides `URammsDetectionWorldLabels` |
+| **Zoom button** | Shows the zoom button (`URammsZoomControl`) at the bottom right of the scene. On by default |
+| **Double-tap and drag to zoom** | Turns `URammsWorldTapLayer`'s double-tap-and-drag zoom on and off. On by default |
 | **Interface size**: 70% to 160% | Multiplies `UUserInterfaceSettings::ApplicationScale` (the project's own value is kept and multiplied), so the whole UI resizes. Applied when the finger lifts |
 
 Below the settings, a **Connections** section shows, live while the panel is open, how the device is reached: its IP addresses, then a row per server with a dot, its state and what is known about it. The dot's colour always comes with words that say the same.
@@ -415,7 +430,7 @@ The rows come from `RammsConnectionStatus` (private), which counts Remote Contro
 The panel also shows the version and the engine, and ends with **Reset all settings** and **Quit <project>** (in red). Quit asks first: a small dialog over the panel with Cancel and Quit, which a tap off it, Escape or back also cancels. Quit ends the app through `UKismetSystemLibrary::QuitGame` (in the editor, the play session), for a device like the Jetson that runs the app on its own with no desktop to close it from. `URammsSettingsPanel::ShowQuitConfirm` opens the dialog from code.
 
 - **Where the values live:** `URammsUserSettings`, per user in `GameUserSettings.ini` (`Saved/Config/<Platform>`), never in the project's config. They are applied 0.5 s after a world starts (so the level's Blueprints are listening) and again on every change; markers components and label widgets that start later take them as they start. A setting still at its default is not pushed onto anything, so a Blueprint's own values stand until the operator changes it.
-- **Reading them from a Blueprint:** each value is mirrored into the property store as `Settings.ProjectionMethod`, `Settings.DetectionBoxHoldSeconds`, `Settings.FadeAgingDetectionBoxes`, `Settings.ShowDetectionLabels` and `Settings.InterfaceScale`, and `URammsSettingsSubsystem::OnSettingsChanged` fires with the setting's name.
+- **Reading them from a Blueprint:** each value is mirrored into the property store as `Settings.ProjectionMethod`, `Settings.DetectionBoxHoldSeconds`, `Settings.FadeAgingDetectionBoxes`, `Settings.ShowDetectionLabels`, `Settings.InterfaceScale`, `Settings.PGMMaxEdgeStretchCM`, `Settings.PGMMinDepthCM`, `Settings.PGMMaxDepthCM` (negative: unset), `Settings.ShowZoomButton` and `Settings.DoubleTapDragZoom`, and `URammsSettingsSubsystem::OnSettingsChanged` fires with the setting's name.
 - **Changing them from code:** `URammsSettingsSubsystem` has a setter for each, plus `OpenSettings`, `CloseSettings`, `ToggleSettings` and `ResetToDefaults`.
 - **Adding a setting:** a property on `URammsUserSettings`, a setter and an `Apply` step on the subsystem, and a row in `URammsSettingsPanel::BuildContent`. The panel's controls are `URammsSettingsSwitch`, `URammsSettingsSegmented` and `URammsSettingsSlider`.
 - **Console:** `ramms.Settings.Open`, `ramms.Settings.Close` and `ramms.Connections`. Outside Shipping, for scripted UI tests and touch debugging: `ramms.UI.Tap X Y` and `ramms.UI.TapWidget Name` click the viewport through Slate; `ramms.UI.TouchDrag X0 Y0 X1 Y1 [Seconds]` drags a finger through Slate's touch events; `ramms.UI.WidgetsAt X Y` logs the widgets a touch at a viewport pixel would hit, leaf first, with their names, visibility and size.

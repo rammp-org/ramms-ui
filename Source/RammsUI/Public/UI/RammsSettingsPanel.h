@@ -8,6 +8,11 @@
 // Quit. A tap off the dialog, Escape or back cancels it; Quit ends the app (UKismetSystemLibrary::
 // QuitGame), which in the editor ends the play session.
 //
+// Under the projection method, while "3D depth" is selected, three sliders set the 3D depth mesh's
+// limits: its longest triangle edge (longer ones, stretched across jumps in depth, are dropped) and
+// its nearest and farthest depth. Its Zoom section turns the zoom button and double-tap-and-drag
+// zoom on and off.
+//
 // Its Connections section shows, live while it is open, the Remote Control HTTP and WebSocket
 // servers and the RMSS stream server (RammsConnectionStatus): for debugging a link that does not work.
 //
@@ -31,6 +36,7 @@ class UWidget;
 class URammsSettingsSegmented;
 class URammsSettingsSlider;
 class URammsSettingsSwitch;
+class URammsSettingsSubsystem;
 
 UCLASS(NotBlueprintable)
 class RAMMSUI_API URammsSettingsPanel : public UUserWidget
@@ -82,6 +88,25 @@ public:
 	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
 	URammsSettingsSlider* GetScaleControl() const { return ScaleControl; }
 
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
+	URammsSettingsSlider* GetPGMStretchControl() const { return PGMStretchControl; }
+
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
+	URammsSettingsSlider* GetPGMMinDepthControl() const { return PGMMinDepthControl; }
+
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
+	URammsSettingsSlider* GetPGMMaxDepthControl() const { return PGMMaxDepthControl; }
+
+	/** Whether the 3D depth rows are showing (they are while "3D depth" is selected). */
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
+	bool ArePGMRowsShown() const;
+
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
+	URammsSettingsSwitch* GetZoomButtonControl() const { return ZoomButtonControl; }
+
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
+	URammsSettingsSwitch* GetZoomGestureControl() const { return ZoomGestureControl; }
+
 	/** The card's size in Slate units, as last laid out (zero before the first tick). */
 	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
 	FVector2D GetCardSize() const { return CardSize; }
@@ -129,12 +154,17 @@ private:
 	void		  BuildQuitDialog(class UOverlay* Root);
 	UButton*	  MakeTextButton(FName Name, const FText& Label, const FLinearColor& Fill, const FLinearColor& Hover, const FLinearColor& Pressed, float MinWidth);
 	UVerticalBox* AddSection(UVerticalBox* Sections, const FText& Title);
-	void		  AddRow(UVerticalBox* Section, const FText& Title, const FText& Description, UWidget* Control, bool bControlBelow);
+	/** Add a row (and the divider above it, if any); returns both, the row last, for hiding it. */
+	TArray<UWidget*> AddRow(UVerticalBox* Section, const FText& Title, const FText& Description, UWidget* Control, bool bControlBelow);
 	UTextBlock*	  AddInfoRow(UVerticalBox* Section, const FText& Title, const FText& Value);
 	void		  AddStatusRow(UVerticalBox* Section, const FText& Title);
-	void		  AddDivider(UVerticalBox* Section);
+	/** The line between rows of a section; null above its first row. */
+	UWidget*	  AddDivider(UVerticalBox* Section);
 	UTextBlock*	  MakeText(const FText& Text, float Size, FName Typeface, const FLinearColor& Colour, bool bWrap = false);
 	void		  UpdateProjectionHint();
+	/** Show the 3D depth rows while "3D depth" is selected, and hide them otherwise. */
+	void		  UpdatePGMRows();
+	URammsSettingsSlider* MakePGMSlider(const TArray<float>& Steps, TFunction<void(URammsSettingsSubsystem*, float)> Set);
 	void		  UpdateLayout();
 	void		  ApplyShown();
 	/** Read the servers' state again and show it (every StatusInterval while open). */
@@ -170,6 +200,25 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<URammsSettingsSlider> ScaleControl;
+
+	UPROPERTY(Transient)
+	TObjectPtr<URammsSettingsSlider> PGMStretchControl;
+
+	UPROPERTY(Transient)
+	TObjectPtr<URammsSettingsSlider> PGMMinDepthControl;
+
+	UPROPERTY(Transient)
+	TObjectPtr<URammsSettingsSlider> PGMMaxDepthControl;
+
+	/** The 3D depth rows and their dividers, shown only for "3D depth". */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UWidget>> PGMRows;
+
+	UPROPERTY(Transient)
+	TObjectPtr<URammsSettingsSwitch> ZoomButtonControl;
+
+	UPROPERTY(Transient)
+	TObjectPtr<URammsSettingsSwitch> ZoomGestureControl;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> AddressText;

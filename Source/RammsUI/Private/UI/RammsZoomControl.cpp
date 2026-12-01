@@ -1,0 +1,479 @@
+// RammsZoomControl.cpp
+
+#include "UI/RammsZoomControl.h"
+
+#include "Blueprint/WidgetTree.h"
+#include "Components/Border.h"
+#include "Components/Button.h"
+#include "Components/HorizontalBox.h"
+#include "Components/HorizontalBoxSlot.h"
+#include "Components/Overlay.h"
+#include "Components/OverlaySlot.h"
+#include "Components/SizeBox.h"
+#include "Components/Slider.h"
+#include "Components/Spacer.h"
+#include "Components/TextBlock.h"
+#include "Components/VerticalBox.h"
+#include "Components/VerticalBoxSlot.h"
+#include "RammsCameraZoom.h"
+#include "RammsSettingsTheme.h"
+
+#define LOCTEXT_NAMESPACE "RammsZoomControl"
+
+using namespace RammsSettingsTheme;
+
+namespace RammsZoomControlPrivate
+{
+	// Slate units, which the viewport's DPI scale (about 0.67 on a 720 px wide portrait screen) and
+	// the operator's interface size multiply: big targets, for whoever cannot pinch.
+	constexpr float ButtonSize = 112.0f;
+	constexpr float StepButtonSize = 84.0f;
+	constexpr float SliderLength = 440.0f;
+	constexpr float SliderWidth = 96.0f;
+	constexpr float Thumb = 56.0f;
+	constexpr float Track = 12.0f;
+	constexpr float MinSliderLength = 140.0f;
+	constexpr float EdgeMargin = 36.0f;
+	constexpr float BottomMargin = 56.0f;
+	constexpr float Gap = 18.0f;
+	/** Room kept free at the top for the HUD's top bar (its status texts and the settings gear). */
+	constexpr float TopReserve = 160.0f;
+	/** The card's height without the slider: its padding, the + and - buttons, Reset, and spacing. */
+	constexpr float CardFixed = 18.0f * 2.0f + StepButtonSize * 2.0f + 20.0f + 16.0f + 60.0f;
+
+	/** The button's fill: the top bar's navy, a little see-through over the scene. */
+	inline FLinearColor ButtonFill()
+	{
+		return FLinearColor(0.026973f, 0.040616f, 0.098958f, 0.88f);
+	}
+	inline FLinearColor ButtonHover()
+	{
+		return FLinearColor(0.05f, 0.07f, 0.15f, 0.92f);
+	}
+	inline FLinearColor ButtonPressed()
+	{
+		return FLinearColor(0.08f, 0.11f, 0.22f, 0.95f);
+	}
+
+	/** A white bar, rounded at its ends. */
+	inline UWidget* Bar(UWidgetTree* Tree, float Width, float Height)
+	{
+		USizeBox* Box = Tree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+		Box->SetWidthOverride(Width);
+		Box->SetHeightOverride(Height);
+		UBorder* Fill = Tree->ConstructWidget<UBorder>(UBorder::StaticClass());
+		Fill->SetBrush(RoundedBrush(FLinearColor::White, FMath::Min(Width, Height) * 0.5f));
+		Fill->SetVisibility(ESlateVisibility::HitTestInvisible);
+		Box->SetContent(Fill);
+		Box->SetVisibility(ESlateVisibility::HitTestInvisible);
+		return Box;
+	}
+
+	/** Put Child in Overlay at (X, Y) from its top left. */
+	inline void Place(UOverlay* Overlay, UWidget* Child, float X, float Y)
+	{
+		if (UOverlaySlot* ChildSlot = Overlay->AddChildToOverlay(Child))
+		{
+			ChildSlot->SetHorizontalAlignment(HAlign_Left);
+			ChildSlot->SetVerticalAlignment(VAlign_Top);
+			ChildSlot->SetPadding(FMargin(X, Y, 0.0f, 0.0f));
+		}
+	}
+} // namespace RammsZoomControlPrivate
+
+using namespace RammsZoomControlPrivate;
+
+void URammsZoomControl::NativeOnInitialized()
+{
+	Super::NativeOnInitialized();
+
+	// Only the button and the card take presses; the rest of the screen is the HUD's and the scene's.
+	SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+
+	UOverlay* Root = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass(), TEXT("ZoomRoot"));
+	Root->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+	WidgetTree->RootWidget = Root;
+
+	// Both containers sit at the bottom right; the card and the button live in one of them at a time.
+	Column = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("ZoomColumn"));
+	Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("ZoomRow"));
+	for (UPanelWidget* Container : { static_cast<UPanelWidget*>(Column), static_cast<UPanelWidget*>(Row) })
+	{
+		Container->SetVisibility(ESlateVisibility::Collapsed);
+		if (UOverlaySlot* ContainerSlot = Root->AddChildToOverlay(Container))
+		{
+			ContainerSlot->SetHorizontalAlignment(HAlign_Right);
+			ContainerSlot->SetVerticalAlignment(VAlign_Bottom);
+			ContainerSlot->SetPadding(FMargin(0.0f, 0.0f, EdgeMargin, BottomMargin));
+		}
+	}
+
+	// ── The slider card, over the button: + at the top (in), - at the bottom (out), Reset under it.
+	UBorder* Card = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("ZoomSliderCard"));
+	Card->SetBrush(CardBrush());
+	Card->SetPadding(FMargin(14.0f, 18.0f));
+	Card->SetVisibility(ESlateVisibility::Collapsed);
+	SliderCard = Card;
+	UVerticalBox* CardColumn = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
+	Card->SetContent(CardColumn);
+
+	UButton* ZoomIn = MakeRoundButton(TEXT("ZoomInButton"), StepButtonSize, MakeGlyph(true, 34.0f));
+	ZoomIn->OnClicked.AddDynamic(this, &URammsZoomControl::HandleZoomInClicked);
+	if (UVerticalBoxSlot* InSlot = CardColumn->AddChildToVerticalBox(ZoomIn))
+	{
+		InSlot->SetHorizontalAlignment(HAlign_Center);
+	}
+
+	SliderBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+	SliderBox->SetWidthOverride(SliderWidth);
+	SliderBox->SetHeightOverride(SliderLength);
+	Slider = WidgetTree->ConstructWidget<USlider>(USlider::StaticClass(), TEXT("ZoomSlider"));
+	{
+		FSliderStyle Style;
+		FSlateBrush TrackBrush = RoundedBrush(ControlTrack(), Track * 0.5f);
+		Style.SetNormalBarImage(TrackBrush);
+		Style.SetHoveredBarImage(TrackBrush);
+		Style.SetDisabledBarImage(TrackBrush);
+		FSlateBrush ThumbBrush = RoundedBrush(FLinearColor::White, Thumb * 0.5f);
+		ThumbBrush.ImageSize = FVector2D(Thumb, Thumb);
+		FSlateBrush ThumbHover = ThumbBrush;
+		ThumbHover.TintColor = FSlateColor(SRGB(230, 236, 250));
+		Style.SetNormalThumbImage(ThumbBrush);
+		Style.SetHoveredThumbImage(ThumbHover);
+		Style.SetDisabledThumbImage(ThumbBrush);
+		Style.SetBarThickness(Track);
+		Slider->SetWidgetStyle(Style);
+	}
+	Slider->SetOrientation(Orient_Vertical);
+	Slider->SetMinValue(0.0f);
+	Slider->SetMaxValue(1.0f);
+	Slider->SetIndentHandle(true);
+	Slider->OnValueChanged.AddDynamic(this, &URammsZoomControl::HandleSliderChanged);
+	Slider->OnMouseCaptureBegin.AddDynamic(this, &URammsZoomControl::HandleSliderCaptureBegin);
+	Slider->OnMouseCaptureEnd.AddDynamic(this, &URammsZoomControl::HandleSliderCaptureEnd);
+	SliderBox->SetContent(Slider);
+	if (UVerticalBoxSlot* SliderSlot = CardColumn->AddChildToVerticalBox(SliderBox))
+	{
+		SliderSlot->SetHorizontalAlignment(HAlign_Center);
+		SliderSlot->SetPadding(FMargin(0.0f, 10.0f));
+	}
+
+	UButton* ZoomOut = MakeRoundButton(TEXT("ZoomOutButton"), StepButtonSize, MakeGlyph(false, 34.0f));
+	ZoomOut->OnClicked.AddDynamic(this, &URammsZoomControl::HandleZoomOutClicked);
+	if (UVerticalBoxSlot* OutSlot = CardColumn->AddChildToVerticalBox(ZoomOut))
+	{
+		OutSlot->SetHorizontalAlignment(HAlign_Center);
+	}
+
+	UButton* Reset = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), TEXT("ZoomResetButton"));
+	Reset->SetStyle(FlatButton(FLinearColor(1, 1, 1, 0.08f), FLinearColor(1, 1, 1, 0.14f), FLinearColor(1, 1, 1, 0.2f), 24.0f));
+	Reset->SetClickMethod(EButtonClickMethod::DownAndUp);
+	Reset->SetTouchMethod(EButtonTouchMethod::DownAndUp);
+	{
+		USizeBox* ResetBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+		ResetBox->SetHeightOverride(60.0f);
+		ResetBox->SetMinDesiredWidth(StepButtonSize + 28.0f);
+		UTextBlock* ResetText = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
+		ResetText->SetText(LOCTEXT("Reset", "Reset"));
+		ResetText->SetFont(Font(ControlTextSize - 2.0f, TEXT("Medium")));
+		ResetText->SetColorAndOpacity(FSlateColor(TextPrimary()));
+		SetCentredContent(ResetBox, ResetText);
+		if (USizeBoxSlot* TextSlot = Cast<USizeBoxSlot>(ResetText->Slot))
+		{
+			TextSlot->SetPadding(FMargin(16.0f, 0.0f));
+		}
+		Reset->SetContent(ResetBox);
+	}
+	Reset->OnClicked.AddDynamic(this, &URammsZoomControl::HandleResetClicked);
+	if (UVerticalBoxSlot* ResetSlot = CardColumn->AddChildToVerticalBox(Reset))
+	{
+		ResetSlot->SetHorizontalAlignment(HAlign_Center);
+		ResetSlot->SetPadding(FMargin(0.0f, 16.0f, 0.0f, 0.0f));
+	}
+
+	// ── The button: a magnifier, white like the top bar's gear.
+	Button = MakeRoundButton(TEXT("ZoomButton"), ButtonSize, MakeMagnifier());
+	Button->OnClicked.AddDynamic(this, &URammsZoomControl::HandleButtonClicked);
+	PlaceIn(Column, Card, FMargin(0.0f, 0.0f, 0.0f, Gap));
+	PlaceIn(Column, Button, FMargin(0.0f));
+	UpdateButtonLook();
+}
+
+void URammsZoomControl::PlaceIn(UPanelWidget* Parent, UWidget* Child, const FMargin& ChildPadding)
+{
+	Child->RemoveFromParent();
+	if (UVerticalBox* AsColumn = Cast<UVerticalBox>(Parent))
+	{
+		if (UVerticalBoxSlot* ChildSlot = AsColumn->AddChildToVerticalBox(Child))
+		{
+			ChildSlot->SetHorizontalAlignment(HAlign_Center);
+			ChildSlot->SetPadding(ChildPadding);
+		}
+	}
+	else if (UHorizontalBox* AsRow = Cast<UHorizontalBox>(Parent))
+	{
+		if (UHorizontalBoxSlot* ChildSlot = AsRow->AddChildToHorizontalBox(Child))
+		{
+			ChildSlot->SetVerticalAlignment(VAlign_Bottom);
+			ChildSlot->SetPadding(ChildPadding);
+		}
+	}
+}
+
+void URammsZoomControl::Relayout(float Height)
+{
+	LaidOutHeight = Height;
+	// Over the button while that leaves a usable slider, else beside it, which gives the slider the
+	// button's height and gap back.
+	const float Free = Height - BottomMargin - TopReserve - CardFixed;
+	const float OverLength = Free - ButtonSize - Gap;
+	const bool	bWantSide = OverLength < MinSliderLength * 2.0f && Free > OverLength;
+	if (SliderBox)
+	{
+		SliderBox->SetHeightOverride(FMath::Clamp(bWantSide ? Free : OverLength, MinSliderLength, SliderLength));
+	}
+	if (bWantSide == bSide && SliderCard && SliderCard->GetParent())
+	{
+		return;
+	}
+	bSide = bWantSide;
+	if (bSide)
+	{
+		PlaceIn(Row, SliderCard, FMargin(0.0f, 0.0f, Gap, 0.0f));
+		PlaceIn(Row, Button, FMargin(0.0f));
+	}
+	else
+	{
+		PlaceIn(Column, SliderCard, FMargin(0.0f, 0.0f, 0.0f, Gap));
+		PlaceIn(Column, Button, FMargin(0.0f));
+	}
+	const ESlateVisibility Shown = bButtonShown ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed;
+	Column->SetVisibility(bSide ? ESlateVisibility::Collapsed : Shown);
+	Row->SetVisibility(bSide ? Shown : ESlateVisibility::Collapsed);
+}
+
+UButton* URammsZoomControl::MakeRoundButton(FName Name, float Size, UWidget* Content)
+{
+	UButton* Round = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), Name);
+	Round->SetStyle(FlatButton(ButtonFill(), ButtonHover(), ButtonPressed(), Size * 0.5f));
+	// Pressed when the finger lands and clicked when it lifts over the button, as the top bar's gear:
+	// a "precise tap" would be cancelled by a finger's few pixels of drift.
+	Round->SetClickMethod(EButtonClickMethod::DownAndUp);
+	Round->SetTouchMethod(EButtonTouchMethod::DownAndUp);
+	USizeBox* Box = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+	Box->SetWidthOverride(Size);
+	Box->SetHeightOverride(Size);
+	SetCentredContent(Box, Content);
+	Round->SetContent(Box);
+	return Round;
+}
+
+UWidget* URammsZoomControl::MakeMagnifier()
+{
+	// A lens ring with a + in it and a handle to the lower right, from rounded boxes: no icon asset.
+	constexpr float Size = 62.0f;
+	constexpr float Lens = 42.0f;
+	constexpr float Stroke = 6.0f;
+	USizeBox* Box = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+	Box->SetWidthOverride(Size);
+	Box->SetHeightOverride(Size);
+	Box->SetVisibility(ESlateVisibility::HitTestInvisible);
+	UOverlay* Parts = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
+	Box->SetContent(Parts);
+
+	USizeBox* RingBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+	RingBox->SetWidthOverride(Lens);
+	RingBox->SetHeightOverride(Lens);
+	UBorder* Ring = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
+	FSlateBrush RingBrush;
+	RingBrush.DrawAs = ESlateBrushDrawType::RoundedBox;
+	RingBrush.TintColor = FSlateColor(FLinearColor::Transparent);
+	RingBrush.OutlineSettings = FSlateBrushOutlineSettings(FVector4(Lens * 0.5f, Lens * 0.5f, Lens * 0.5f, Lens * 0.5f), FSlateColor(FLinearColor::White), Stroke);
+	RingBrush.OutlineSettings.RoundingType = ESlateBrushRoundingType::FixedRadius;
+	Ring->SetBrush(RingBrush);
+	RingBox->SetContent(Ring);
+	Place(Parts, RingBox, 0.0f, 0.0f);
+
+	// The + in the lens.
+	const float PlusLength = Lens * 0.42f;
+	const float PlusStroke = Stroke - 1.0f;
+	Place(Parts, Bar(WidgetTree, PlusLength, PlusStroke), (Lens - PlusLength) * 0.5f, (Lens - PlusStroke) * 0.5f);
+	Place(Parts, Bar(WidgetTree, PlusStroke, PlusLength), (Lens - PlusStroke) * 0.5f, (Lens - PlusLength) * 0.5f);
+
+	// The handle: a bar from the ring's lower right edge outwards, turned 45 degrees.
+	const float HandleLength = 24.0f;
+	const float HandleStroke = Stroke + 1.0f;
+	const float Centre = Lens * 0.5f + (Lens * 0.5f + HandleLength * 0.5f - 2.0f) * 0.7071f;
+	UWidget*	Handle = Bar(WidgetTree, HandleStroke, HandleLength);
+	Handle->SetRenderTransformAngle(-45.0f);
+	Place(Parts, Handle, Centre - HandleStroke * 0.5f, Centre - HandleLength * 0.5f);
+	return Box;
+}
+
+UWidget* URammsZoomControl::MakeGlyph(bool bPlus, float Size)
+{
+	constexpr float Stroke = 6.0f;
+	USizeBox* Box = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+	Box->SetWidthOverride(Size);
+	Box->SetHeightOverride(Size);
+	Box->SetVisibility(ESlateVisibility::HitTestInvisible);
+	UOverlay* Parts = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
+	Box->SetContent(Parts);
+	Place(Parts, Bar(WidgetTree, Size, Stroke), 0.0f, (Size - Stroke) * 0.5f);
+	if (bPlus)
+	{
+		Place(Parts, Bar(WidgetTree, Stroke, Size), (Size - Stroke) * 0.5f, 0.0f);
+	}
+	return Box;
+}
+
+void URammsZoomControl::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
+{
+	Super::NativeTick(MyGeometry, InDeltaTime);
+
+	const float Height = static_cast<float>(MyGeometry.GetLocalSize().Y);
+	if (Height > 0.0f && !FMath::IsNearlyEqual(Height, LaidOutHeight, 1.0f))
+	{
+		Relayout(Height);
+	}
+
+	// Only while there is a camera to zoom: another view target (a fixed camera, say) may not zoom.
+	const bool bCanZoom = URammsCameraZoomLibrary::CanZoom(this);
+	if (bCanZoom != bButtonShown)
+	{
+		bButtonShown = bCanZoom;
+		UPanelWidget* InUse = bSide ? static_cast<UPanelWidget*>(Row) : static_cast<UPanelWidget*>(Column);
+		if (InUse)
+		{
+			InUse->SetVisibility(bCanZoom ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+		}
+		if (!bCanZoom)
+		{
+			SetSliderOpen(false);
+		}
+	}
+	// Follow the camera, so a pinch or a double-tap drag moves the slider too.
+	if (bSliderOpen && !bDragging)
+	{
+		SyncFromCamera();
+	}
+}
+
+void URammsZoomControl::SetSliderOpen(bool bOpen)
+{
+	bSliderOpen = bOpen && bButtonShown;
+	if (SliderCard)
+	{
+		SliderCard->SetVisibility(bSliderOpen ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+	}
+	if (bSliderOpen)
+	{
+		SyncFromCamera();
+	}
+	UpdateButtonLook();
+}
+
+float URammsZoomControl::GetSliderValue() const
+{
+	return Slider ? Slider->GetValue() : 0.0f;
+}
+
+void URammsZoomControl::SimulateSliderValue(float Value)
+{
+	if (Slider)
+	{
+		Slider->SetValue(FMath::Clamp(Value, 0.0f, 1.0f));
+		HandleSliderChanged(Slider->GetValue());
+	}
+}
+
+void URammsZoomControl::SyncFromCamera()
+{
+	float Zoom = 0.0f;
+	if (Slider && URammsCameraZoomLibrary::GetZoom(this, Zoom) && !FMath::IsNearlyEqual(Slider->GetValue(), Zoom, 0.001f))
+	{
+		TGuardValue<bool> Guard(bSyncing, true);
+		Slider->SetValue(Zoom);
+	}
+}
+
+void URammsZoomControl::UpdateButtonLook()
+{
+	if (Button)
+	{
+		// The accent while the slider is open, as a toggled button.
+		Button->SetStyle(bSliderOpen ? FlatButton(Accent(), AccentHover(), AccentPressed(), ButtonSize * 0.5f)
+									 : FlatButton(ButtonFill(), ButtonHover(), ButtonPressed(), ButtonSize * 0.5f));
+	}
+}
+
+void URammsZoomControl::Nudge(float Delta)
+{
+	float Zoom = 0.0f;
+	if (URammsCameraZoomLibrary::GetZoom(this, Zoom))
+	{
+		URammsCameraZoomLibrary::SetZoom(this, FMath::Clamp(Zoom + Delta, 0.0f, 1.0f));
+		SyncFromCamera();
+	}
+}
+
+void URammsZoomControl::HandleButtonClicked()
+{
+	SetSliderOpen(!bSliderOpen);
+}
+
+void URammsZoomControl::HandleZoomInClicked()
+{
+	Nudge(ZoomStep);
+}
+
+void URammsZoomControl::HandleZoomOutClicked()
+{
+	Nudge(-ZoomStep);
+}
+
+void URammsZoomControl::HandleResetClicked()
+{
+	URammsCameraZoomLibrary::ResetZoom(this);
+	SyncFromCamera();
+}
+
+void URammsZoomControl::HandleSliderChanged(float Value)
+{
+	if (!bSyncing)
+	{
+		URammsCameraZoomLibrary::SetZoom(this, Value);
+	}
+}
+
+void URammsZoomControl::HandleSliderCaptureBegin()
+{
+	bDragging = true;
+}
+
+void URammsZoomControl::HandleSliderCaptureEnd()
+{
+	bDragging = false;
+}
+
+FReply URammsZoomControl::NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
+{
+	return FReply::Handled();
+}
+
+FReply URammsZoomControl::NativeOnMouseButtonDoubleClick(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
+{
+	return FReply::Handled();
+}
+
+FReply URammsZoomControl::NativeOnTouchStarted(const FGeometry& InGeometry, const FPointerEvent& InGestureEvent)
+{
+	return FReply::Handled();
+}
+
+FReply URammsZoomControl::NativeOnMouseWheel(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
+{
+	return FReply::Handled();
+}
+
+#undef LOCTEXT_NAMESPACE
