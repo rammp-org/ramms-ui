@@ -1,0 +1,88 @@
+// RammsUserSettings.h
+//
+// What the operator chose in the settings panel (URammsSettingsPanel), kept per user in
+// GameUserSettings.ini (Saved/Config/<Platform>), never in the project's config: a tablet keeps its
+// operator's choices across restarts and updates, and a checkout's Config/ stays clean.
+//
+// This object only holds the values. URammsSettingsSubsystem applies them to the world (on start and
+// on every change) and owns the panel; anything else that wants a value reads it here and listens to
+// URammsSettingsSubsystem::OnSettingsChanged.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "UObject/Object.h"
+#include "RammsUserSettings.generated.h"
+
+/** How the camera images are put into the 3D scene. */
+UENUM(BlueprintType)
+enum class ERammsProjectionMethod : uint8
+{
+	/** The depth camera's 3D reconstruction (PGM): images land on the shapes the robot measured. */
+	Depth3D UMETA(DisplayName = "3D depth"),
+	/** 2D images projected onto a half-ellipsoid dome around the robot. */
+	Ellipsoid UMETA(DisplayName = "Ellipsoid"),
+	/** 2D images projected onto a flat plane. */
+	Plane UMETA(DisplayName = "Plane"),
+};
+
+UCLASS(Config = GameUserSettings, BlueprintType)
+class RAMMSUI_API URammsUserSettings : public UObject
+{
+	GENERATED_BODY()
+
+public:
+	URammsUserSettings();
+
+	static URammsUserSettings* Get() { return GetMutableDefault<URammsUserSettings>(); }
+
+	// ── Camera projection ───────────────────────────────
+
+	/** Sent as the 3DProjectionEnabled / PlanarProjectionEnabled / EllipsoidalProjectionEnabled UI events. */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Projection")
+	ERammsProjectionMethod ProjectionMethod = ERammsProjectionMethod::Depth3D;
+
+	/**
+	 * Whether the operator has picked a projection method. Until they have, nothing is sent at start
+	 * and the level keeps the method it starts with; the panel shows whichever is in use.
+	 */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Projection")
+	bool bProjectionChosen = false;
+
+	// ── 3D detections ───────────────────────────────────
+
+	/**
+	 * How long a 3D box stays up after the robot last saw its object, in seconds. Negative: for as
+	 * long as the robot reports the object (the behaviour before this setting). Needs the producer's
+	 * time_since_detection_s; boxes without it are never removed for age.
+	 */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Detections", meta = (UIMin = "-1", UIMax = "120", Units = "s"))
+	float DetectionBoxHoldSeconds = -1.0f;
+
+	/** Fade a 3D box as the time since its object was last seen grows. */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Detections")
+	bool bFadeAgingDetectionBoxes = true;
+
+	/** Draw the name pill above each 3D box. */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Detections")
+	bool bShowDetectionLabels = true;
+
+	// ── Display ─────────────────────────────────────────
+
+	/**
+	 * Multiplies the size of the whole interface (text, buttons, panels) on top of the DPI scale the
+	 * screen size picks. 1 is the design size.
+	 */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Display", meta = (ClampMin = "0.6", ClampMax = "2.0"))
+	float InterfaceScale = 1.0f;
+
+	/** Write the values to GameUserSettings.ini now. */
+	UFUNCTION(BlueprintCallable, Category = "Settings")
+	void Save();
+
+	/** Back to the defaults above (does not save or apply; URammsSettingsSubsystem::ResetToDefaults does). */
+	void ResetToDefaults();
+
+	/** The hold times the panel's slider steps through, in seconds; the last step means "always". */
+	static const TArray<float>& GetHoldSteps();
+};

@@ -376,6 +376,26 @@ All widgets inherit from **`URammsBaseWidget`** (`UUserWidget`), which provides:
 
 ---
 
+## Settings panel — `URammsSettingsSubsystem`
+
+The gear at the right of the top bar (`URammsSettingsButton`, in `RAMMS_StatusBar`) opens a settings panel over the whole HUD. It works in portrait and in landscape: the full width less a margin in portrait, a centred column in landscape, as tall as its content up to the screen less a margin, scrolling beyond that. A tap on the dimmed area, the close button, Escape or the gamepad's back button closes it. It goes on the viewport at Z-order 500, above `W_RAMMS_UI`, so an engine panel (`RAMMS_Panel`) that slides in while it is open stays under it.
+
+| Setting | What it does |
+|---|---|
+| **Projection method**: 3D depth, Ellipsoid, Plane | Sends `3DProjectionEnabled` / `PlanarProjectionEnabled` / `EllipsoidalProjectionEnabled`, the events `BP_MobileDisplay` (PGM) and `BP_CameraProjection` (the plane and ellipsoid meshes) handle. Until the operator picks one nothing is sent and the level keeps its own; the panel shows the method in use, whoever switched it, and a choice follows a switch made elsewhere |
+| **Keep boxes after last seen**: 0 s to 120 s, or Always | `URammsDetectionWorldMarkers::HideUnseenAfterSeconds`: a 3D box goes once its object's `time_since_detection_s` passes it (with 0.25 s of slack), and the 2D POI layer leaves the object out too. The age runs on between pushes only once a push is more than 1 s old, so a box the robot sees on every push never blinks out between them. Always (the default) keeps boxes for as long as the producer reports them |
+| **Fade boxes as they age** | `bDimWhenStale` on every marker |
+| **Box labels** | Shows or hides `URammsDetectionWorldLabels` |
+| **Interface size**: 70% to 160% | Multiplies `UUserInterfaceSettings::ApplicationScale` (the project's own value is kept and multiplied), so the whole UI resizes. Applied when the finger lifts |
+
+The panel also shows the version, the device's IP addresses and the Remote Control ports, and has **Reset all settings**.
+
+- **Where the values live:** `URammsUserSettings`, per user in `GameUserSettings.ini` (`Saved/Config/<Platform>`), never in the project's config. They are applied 0.5 s after a world starts (so the level's Blueprints are listening) and again on every change; markers components and label widgets that start later take them as they start. A setting still at its default is not pushed onto anything, so a Blueprint's own values stand until the operator changes it.
+- **Reading them from a Blueprint:** each value is mirrored into the property store as `Settings.ProjectionMethod`, `Settings.DetectionBoxHoldSeconds`, `Settings.FadeAgingDetectionBoxes`, `Settings.ShowDetectionLabels` and `Settings.InterfaceScale`, and `URammsSettingsSubsystem::OnSettingsChanged` fires with the setting's name.
+- **Changing them from code:** `URammsSettingsSubsystem` has a setter for each, plus `OpenSettings`, `CloseSettings`, `ToggleSettings` and `ResetToDefaults`.
+- **Adding a setting:** a property on `URammsUserSettings`, a setter and an `Apply` step on the subsystem, and a row in `URammsSettingsPanel::BuildContent`. The panel's controls are `URammsSettingsSwitch`, `URammsSettingsSegmented` and `URammsSettingsSlider`.
+- **Console:** `ramms.Settings.Open` and `ramms.Settings.Close`. Outside Shipping, `ramms.UI.Tap X Y` and `ramms.UI.TapWidget Name` click the viewport through Slate, for scripted UI tests.
+
 ## Event Bus — `URammsUISubsystem`
 
 `UWorldSubsystem` acting as the central event hub.

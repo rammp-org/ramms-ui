@@ -1,0 +1,747 @@
+// RammsSettingsPanel.cpp
+
+#include "UI/RammsSettingsPanel.h"
+
+#include "Blueprint/WidgetLayoutLibrary.h"
+#include "Blueprint/WidgetTree.h"
+#include "Components/Border.h"
+#include "Components/Button.h"
+#include "Components/HorizontalBox.h"
+#include "Components/HorizontalBoxSlot.h"
+#include "Components/Overlay.h"
+#include "Components/OverlaySlot.h"
+#include "Components/ScrollBox.h"
+#include "Components/ScrollBoxSlot.h"
+#include "Components/SizeBox.h"
+#include "Components/Spacer.h"
+#include "Components/TextBlock.h"
+#include "Components/VerticalBox.h"
+#include "Components/VerticalBoxSlot.h"
+#include "Framework/Application/SlateApplication.h"
+#include "GeneralProjectSettings.h"
+#include "IPAddress.h"
+#include "Misc/App.h"
+#include "Misc/ConfigCacheIni.h"
+#include "Misc/EngineVersion.h"
+#include "RammsSettingsSubsystem.h"
+#include "RammsSettingsTheme.h"
+#include "RammsUserSettings.h"
+#include "SocketSubsystem.h"
+#include "UI/RammsSettingsButton.h"
+#include "UI/RammsSettingsControls.h"
+
+#define LOCTEXT_NAMESPACE "RammsSettingsPanel"
+
+using namespace RammsSettingsTheme;
+
+namespace RammsSettingsPanelPrivate
+{
+	/** The interface sizes the slider steps through. */
+	static TArray<float> ScaleSteps()
+	{
+		TArray<float> Steps;
+		for (int32 Percent = 70; Percent <= 160; Percent += 5)
+		{
+			Steps.Add(Percent / 100.0f);
+		}
+		return Steps;
+	}
+
+	/** This device's IPv4 addresses other than loopback and link-local: what to connect a tool to. */
+	static FString LocalAddresses()
+	{
+		TArray<FString> Found;
+		if (ISocketSubsystem* Sockets = ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM))
+		{
+			TArray<TSharedPtr<FInternetAddr>> Addresses;
+			if (Sockets->GetLocalAdapterAddresses(Addresses))
+			{
+				for (const TSharedPtr<FInternetAddr>& Address : Addresses)
+				{
+					if (!Address.IsValid() || Address->GetProtocolType() != FNetworkProtocolTypes::IPv4)
+					{
+						continue;
+					}
+					const FString Text = Address->ToString(false);
+					if (!Text.StartsWith(TEXT("127.")) && !Text.StartsWith(TEXT("169.254.")) && !Text.Equals(TEXT("0.0.0.0")))
+					{
+						Found.AddUnique(Text);
+					}
+				}
+			}
+		}
+		return Found.IsEmpty() ? LOCTEXT("NoAddress", "Not connected").ToString() : FString::Join(Found, TEXT("\n"));
+	}
+
+	/** The Remote Control ports this build serves on, from its config, else the engine's defaults. */
+	static FString RemoteControlPorts()
+	{
+		int32		  Http = 30010;
+		int32		  WebSocket = 30020;
+		const TCHAR*  Section = TEXT("/Script/RemoteControlCommon.RemoteControlSettings");
+		const FString File = GConfig ? GConfig->GetConfigFilename(TEXT("RemoteControl")) : FString();
+		if (GConfig && !File.IsEmpty())
+		{
+			GConfig->GetInt(Section, TEXT("RemoteControlHttpServerPort"), Http, File);
+			GConfig->GetInt(Section, TEXT("RemoteControlWebSocketServerPort"), WebSocket, File);
+		}
+		return FString::Printf(TEXT("HTTP %d  ·  WebSocket %d"), Http, WebSocket);
+	}
+
+	static FString VersionText()
+	{
+		const UGeneralProjectSettings* Project = GetDefault<UGeneralProjectSettings>();
+		return FString::Printf(TEXT("%s  (%s)"), *Project->ProjectVersion, LexToString(FApp::GetBuildConfiguration()));
+	}
+
+	static FString EngineText()
+	{
+		return FString::Printf(TEXT("Unreal Engine %s"), *FEngineVersion::Current().ToString(EVersionComponent::Patch));
+	}
+
+	static FText HoldText(float Seconds)
+	{
+		if (Seconds < 0.0f)
+		{
+			return LOCTEXT("HoldAlways", "Always");
+		}
+		if (Seconds <= 0.0f)
+		{
+			return LOCTEXT("HoldNone", "Hide at once");
+		}
+		return FText::Format(LOCTEXT("HoldSeconds", "{0} s"), FText::AsNumber(FMath::RoundToInt(Seconds)));
+	}
+} // namespace RammsSettingsPanelPrivate
+
+// ── Building ────────────────────────────────────────────
+
+void URammsSettingsPanel::NativeOnInitialized()
+{
+	Super::NativeOnInitialized();
+	SetIsFocusable(true);
+
+	UOverlay* Root = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass(), TEXT("Root"));
+	WidgetTree->RootWidget = Root;
+
+	// The dimmed screen: a button, so a tap anywhere off the card closes the panel. It covers the
+	// whole HUD, which is what keeps a tap on it from reaching the scene or the HUD underneath.
+	Scrim = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), TEXT("Scrim"));
+	Scrim->SetStyle(FlatButton(ScrimColor(), ScrimColor(), ScrimColor(), 0.0f));
+	Scrim->SetClickMethod(EButtonClickMethod::PreciseClick);
+	Scrim->SetTouchMethod(EButtonTouchMethod::PreciseTap);
+	Scrim->OnClicked.AddDynamic(this, &URammsSettingsPanel::HandleScrimClicked);
+	if (UOverlaySlot* ScrimSlot = Root->AddChildToOverlay(Scrim))
+	{
+		ScrimSlot->SetHorizontalAlignment(HAlign_Fill);
+		ScrimSlot->SetVerticalAlignment(VAlign_Fill);
+	}
+
+	CardBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("CardBox"));
+	if (UOverlaySlot* CardSlot = Root->AddChildToOverlay(CardBox))
+	{
+		CardSlot->SetHorizontalAlignment(HAlign_Center);
+		CardSlot->SetVerticalAlignment(VAlign_Center);
+	}
+
+	UBorder* Card = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("Card"));
+	Card->SetBrush(CardBrush());
+	Card->SetPadding(FMargin(0.0f));
+	// Hit-testable, so a tap on the card is the card's and not the scrim's.
+	Card->SetVisibility(ESlateVisibility::Visible);
+	CardBox->SetContent(Card);
+
+	UVerticalBox* Column = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
+	Card->SetContent(Column);
+
+	// Header: title, and a round close button the size of a fingertip.
+	UHorizontalBox* Header = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	if (UVerticalBoxSlot* HeaderSlot = Column->AddChildToVerticalBox(Header))
+	{
+		HeaderSlot->SetPadding(FMargin(48.0f, 32.0f, 28.0f, 24.0f));
+	}
+	URammsSettingsIcon* TitleIcon = WidgetTree->ConstructWidget<URammsSettingsIcon>(URammsSettingsIcon::StaticClass());
+	TitleIcon->Shape = ERammsSettingsIconShape::Gear;
+	TitleIcon->IconSize = 40.0f;
+	TitleIcon->Color = TextSecondary();
+	if (UHorizontalBoxSlot* IconSlot = Header->AddChildToHorizontalBox(TitleIcon))
+	{
+		IconSlot->SetVerticalAlignment(VAlign_Center);
+		IconSlot->SetPadding(FMargin(0.0f, 0.0f, 20.0f, 0.0f));
+	}
+	if (UHorizontalBoxSlot* TitleSlot = Header->AddChildToHorizontalBox(MakeText(LOCTEXT("Title", "Settings"), TitleSize, TEXT("SemiBold"), TextPrimary())))
+	{
+		TitleSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+		TitleSlot->SetVerticalAlignment(VAlign_Center);
+	}
+	UButton* CloseButton = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), TEXT("CloseButton"));
+	CloseButton->SetStyle(FlatButton(FLinearColor(1, 1, 1, 0.08f), FLinearColor(1, 1, 1, 0.16f), FLinearColor(1, 1, 1, 0.24f), 999.0f));
+	CloseButton->SetClickMethod(EButtonClickMethod::PreciseClick);
+	CloseButton->SetTouchMethod(EButtonTouchMethod::PreciseTap);
+	CloseButton->SetToolTipText(LOCTEXT("CloseTooltip", "Close"));
+	CloseButton->OnClicked.AddDynamic(this, &URammsSettingsPanel::HandleCloseClicked);
+	USizeBox* CloseBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+	CloseBox->SetWidthOverride(72.0f);
+	CloseBox->SetHeightOverride(72.0f);
+	URammsSettingsIcon* CloseIcon = WidgetTree->ConstructWidget<URammsSettingsIcon>(URammsSettingsIcon::StaticClass());
+	CloseIcon->Shape = ERammsSettingsIconShape::Close;
+	CloseIcon->IconSize = 30.0f;
+	CloseIcon->LineWidth = 0.1f;
+	SetCentredContent(CloseBox, CloseIcon);
+	CloseButton->SetContent(CloseBox);
+	if (UHorizontalBoxSlot* CloseSlot = Header->AddChildToHorizontalBox(CloseButton))
+	{
+		CloseSlot->SetVerticalAlignment(VAlign_Center);
+	}
+
+	USizeBox* Rule = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+	Rule->SetHeightOverride(2.0f);
+	UBorder* RuleFill = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
+	RuleFill->SetBrush(RoundedBrush(Divider(), 0.0f));
+	Rule->SetContent(RuleFill);
+	Column->AddChildToVerticalBox(Rule);
+
+	Scroll = WidgetTree->ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("Scroll"));
+	Scroll->SetAllowOverscroll(true);
+	Scroll->SetConsumeMouseWheel(EConsumeMouseWheel::WhenScrollingPossible);
+	Scroll->SetScrollbarThickness(FVector2D(6.0f, 6.0f));
+	Scroll->SetScrollbarPadding(FMargin(0.0f, 18.0f, 10.0f, 18.0f));
+	{
+		FScrollBarStyle Bar = FScrollBarStyle::GetDefault();
+		Bar.SetVerticalBackgroundImage(NoBrush());
+		Bar.SetHorizontalBackgroundImage(NoBrush());
+		Bar.SetVerticalTopSlotImage(NoBrush());
+		Bar.SetVerticalBottomSlotImage(NoBrush());
+		// ImageSize too: the bar is as thick as its brushes ask for, whatever the thickness says.
+		auto Thumb = [](float Alpha) {
+			FSlateBrush Brush = RoundedBrush(FLinearColor(1, 1, 1, Alpha), 3.0f);
+			Brush.ImageSize = FVector2D(6.0f, 6.0f);
+			return Brush;
+		};
+		Bar.SetNormalThumbImage(Thumb(0.22f));
+		Bar.SetHoveredThumbImage(Thumb(0.34f));
+		Bar.SetDraggedThumbImage(Thumb(0.44f));
+		Bar.SetThickness(6.0f);
+		Scroll->SetWidgetBarStyle(Bar);
+
+		// No edge shadows: the default style darkens the top and bottom edges whenever there is more
+		// to scroll to, as a square band that shows past the card's rounded corners. The thin bar
+		// already says there is more.
+		FScrollBoxStyle Box = FScrollBoxStyle::GetDefault();
+		Box.SetTopShadowBrush(NoBrush());
+		Box.SetBottomShadowBrush(NoBrush());
+		Box.SetLeftShadowBrush(NoBrush());
+		Box.SetRightShadowBrush(NoBrush());
+		Scroll->SetWidgetStyle(Box);
+	}
+	if (UVerticalBoxSlot* ScrollSlot = Column->AddChildToVerticalBox(Scroll))
+	{
+		// Fill: the card is as tall as its content up to the room the screen has (CardBox's max
+		// height), and the sections scroll inside whatever is left under the header.
+		ScrollSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+		// End the scrolling area above the card's rounded bottom corners, so rows never scroll into
+		// the curve and get cut off square against it.
+		ScrollSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, CardRadius * 0.6f));
+	}
+
+	UVerticalBox* Sections = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("Sections"));
+	if (UScrollBoxSlot* SectionsSlot = Cast<UScrollBoxSlot>(Scroll->AddChild(Sections)))
+	{
+		// Inset from the card's edges, with room on the right for the scroll bar.
+		SectionsSlot->SetPadding(FMargin(30.0f, 0.0f, 30.0f, 30.0f));
+	}
+	BuildContent(Sections);
+
+	SyncFromSettings();
+	ApplyShown();
+}
+
+void URammsSettingsPanel::BuildContent(UVerticalBox* Sections)
+{
+	using namespace RammsSettingsPanelPrivate;
+
+	// ── Camera projection
+	{
+		UVerticalBox* Section = AddSection(Sections, LOCTEXT("ProjectionSection", "Camera projection"));
+		UVerticalBox* Control = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
+		ProjectionControl = WidgetTree->ConstructWidget<URammsSettingsSegmented>(URammsSettingsSegmented::StaticClass());
+		ProjectionControl->SetOptions({ LOCTEXT("Proj3D", "3D depth"), LOCTEXT("ProjEllipsoid", "Ellipsoid"), LOCTEXT("ProjPlane", "Plane") });
+		ProjectionControl->OnSelectionChanged.AddWeakLambda(this, [this](int32 Index) {
+			if (URammsSettingsSubsystem* Settings = URammsSettingsSubsystem::Get(this))
+			{
+				Settings->SetProjectionMethod(static_cast<ERammsProjectionMethod>(Index));
+			}
+			UpdateProjectionHint();
+		});
+		Control->AddChildToVerticalBox(ProjectionControl);
+		ProjectionHint = MakeText(FText::GetEmpty(), RowDescriptionSize, TEXT("Light"), TextMuted(), true);
+		if (UVerticalBoxSlot* HintSlot = Control->AddChildToVerticalBox(ProjectionHint))
+		{
+			HintSlot->SetPadding(FMargin(4.0f, 14.0f, 4.0f, 0.0f));
+		}
+		AddRow(Section, LOCTEXT("ProjectionTitle", "Projection method"),
+			LOCTEXT("ProjectionDesc", "How the camera images are drawn into the 3D scene."), Control, true);
+	}
+
+	// ── 3D detections
+	{
+		UVerticalBox* Section = AddSection(Sections, LOCTEXT("DetectionsSection", "3D detections"));
+
+		HoldControl = WidgetTree->ConstructWidget<URammsSettingsSlider>(URammsSettingsSlider::StaticClass());
+		HoldControl->Setup(URammsUserSettings::GetHoldSteps(), [](float Seconds) { return HoldText(Seconds); });
+		HoldControl->OnCommitted.AddWeakLambda(this, [this](float Seconds) {
+			if (URammsSettingsSubsystem* Settings = URammsSettingsSubsystem::Get(this))
+			{
+				Settings->SetDetectionBoxHoldSeconds(Seconds);
+			}
+		});
+		AddRow(Section, LOCTEXT("HoldTitle", "Keep boxes after last seen"),
+			LOCTEXT("HoldDesc", "How long an object's 3D box stays up once the robot stops seeing it. Always keeps it for as long as the robot reports the object."),
+			HoldControl, true);
+
+		FadeControl = WidgetTree->ConstructWidget<URammsSettingsSwitch>(URammsSettingsSwitch::StaticClass());
+		FadeControl->OnChanged.AddWeakLambda(this, [this](bool bOn) {
+			if (URammsSettingsSubsystem* Settings = URammsSettingsSubsystem::Get(this))
+			{
+				Settings->SetFadeAgingDetectionBoxes(bOn);
+			}
+		});
+		AddRow(Section, LOCTEXT("FadeTitle", "Fade boxes as they age"),
+			LOCTEXT("FadeDesc", "Draw boxes the robot saw a while ago dimmer, with their age on the label."), FadeControl, false);
+
+		LabelsControl = WidgetTree->ConstructWidget<URammsSettingsSwitch>(URammsSettingsSwitch::StaticClass());
+		LabelsControl->OnChanged.AddWeakLambda(this, [this](bool bOn) {
+			if (URammsSettingsSubsystem* Settings = URammsSettingsSubsystem::Get(this))
+			{
+				Settings->SetShowDetectionLabels(bOn);
+			}
+		});
+		AddRow(Section, LOCTEXT("LabelsTitle", "Box labels"),
+			LOCTEXT("LabelsDesc", "Show each object's name above its box."), LabelsControl, false);
+	}
+
+	// ── Display
+	{
+		UVerticalBox* Section = AddSection(Sections, LOCTEXT("DisplaySection", "Display"));
+		ScaleControl = WidgetTree->ConstructWidget<URammsSettingsSlider>(URammsSettingsSlider::StaticClass());
+		ScaleControl->Setup(ScaleSteps(), [](float Scale) {
+			return FText::Format(LOCTEXT("ScalePercent", "{0}%"), FText::AsNumber(FMath::RoundToInt(Scale * 100.0f)));
+		});
+		ScaleControl->OnCommitted.AddWeakLambda(this, [this](float Scale) {
+			if (URammsSettingsSubsystem* Settings = URammsSettingsSubsystem::Get(this))
+			{
+				Settings->SetInterfaceScale(Scale);
+			}
+		});
+		AddRow(Section, LOCTEXT("ScaleTitle", "Interface size"),
+			LOCTEXT("ScaleDesc", "Makes text, buttons and panels larger or smaller. Applies when you let go."), ScaleControl, true);
+	}
+
+	// ── About
+	{
+		UVerticalBox* Section = AddSection(Sections, LOCTEXT("AboutSection", "About"));
+		AddInfoRow(Section, LOCTEXT("VersionTitle", "Version"), FText::FromString(VersionText()));
+		AddInfoRow(Section, LOCTEXT("EngineTitle", "Engine"), FText::FromString(EngineText()));
+		AddInfoRow(Section, LOCTEXT("AddressTitle", "IP address"), FText::FromString(LocalAddresses()));
+		AddInfoRow(Section, LOCTEXT("RemoteTitle", "Remote Control"), FText::FromString(RemoteControlPorts()));
+	}
+
+	// ── Reset
+	UButton* Reset = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), TEXT("ResetButton"));
+	Reset->SetStyle(FlatButton(FLinearColor(1, 1, 1, 0.08f), FLinearColor(1, 1, 1, 0.14f), FLinearColor(1, 1, 1, 0.2f), ControlRadius + 6.0f));
+	Reset->SetClickMethod(EButtonClickMethod::PreciseClick);
+	Reset->SetTouchMethod(EButtonTouchMethod::PreciseTap);
+	Reset->OnClicked.AddDynamic(this, &URammsSettingsPanel::HandleResetClicked);
+	USizeBox* ResetBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+	ResetBox->SetHeightOverride(SegmentHeight);
+	ResetBox->SetMinDesiredWidth(360.0f);
+	SetCentredContent(ResetBox, MakeText(LOCTEXT("Reset", "Reset all settings"), ControlTextSize, TEXT("Medium"), TextPrimary()));
+	Reset->SetContent(ResetBox);
+	if (UVerticalBoxSlot* ResetSlot = Sections->AddChildToVerticalBox(Reset))
+	{
+		ResetSlot->SetHorizontalAlignment(HAlign_Center);
+		ResetSlot->SetPadding(FMargin(0.0f, 40.0f, 0.0f, 12.0f));
+	}
+}
+
+UVerticalBox* URammsSettingsPanel::AddSection(UVerticalBox* Sections, const FText& Title)
+{
+	UTextBlock*	   Heading = MakeText(Title.ToUpper(), SectionTitleSize, TEXT("SemiBold"), TextMuted());
+	FSlateFontInfo HeadingFont = Heading->GetFont();
+	HeadingFont.LetterSpacing = 120;
+	Heading->SetFont(HeadingFont);
+	if (UVerticalBoxSlot* HeadingSlot = Sections->AddChildToVerticalBox(Heading))
+	{
+		HeadingSlot->SetPadding(FMargin(16.0f, Sections->GetChildrenCount() > 1 ? 36.0f : 24.0f, 16.0f, 14.0f));
+	}
+
+	UBorder* Group = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
+	Group->SetBrush(RoundedBrush(SectionFill(), SectionRadius));
+	Group->SetPadding(FMargin(0.0f));
+	Sections->AddChildToVerticalBox(Group);
+
+	UVerticalBox* Rows = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
+	Group->SetContent(Rows);
+	RowsInSection = 0;
+	return Rows;
+}
+
+void URammsSettingsPanel::AddRow(UVerticalBox* Section, const FText& Title, const FText& Description, UWidget* Control, bool bControlBelow)
+{
+	if (RowsInSection++ > 0)
+	{
+		USizeBox* Line = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+		Line->SetHeightOverride(2.0f);
+		UBorder* LineFill = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
+		LineFill->SetBrush(RoundedBrush(Divider(), 0.0f));
+		Line->SetContent(LineFill);
+		if (UVerticalBoxSlot* LineSlot = Section->AddChildToVerticalBox(Line))
+		{
+			LineSlot->SetPadding(FMargin(32.0f, 0.0f));
+		}
+	}
+
+	UVerticalBox* Words = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
+	Words->AddChildToVerticalBox(MakeText(Title, RowTitleSize, TEXT("Medium"), TextPrimary(), true));
+	if (!Description.IsEmpty())
+	{
+		if (UVerticalBoxSlot* DescSlot = Words->AddChildToVerticalBox(MakeText(Description, RowDescriptionSize, TEXT("Light"), TextSecondary(), true)))
+		{
+			DescSlot->SetPadding(FMargin(0.0f, 6.0f, 0.0f, 0.0f));
+		}
+	}
+
+	const FMargin RowPadding(32.0f, 26.0f, 32.0f, 28.0f);
+	if (bControlBelow)
+	{
+		// Wide controls (choices, sliders) get the row's full width under the words: in portrait
+		// there is no room beside them, and a full-width slider is the easier one to hit.
+		UVerticalBox* Row = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
+		Row->AddChildToVerticalBox(Words);
+		if (UVerticalBoxSlot* ControlSlot = Row->AddChildToVerticalBox(Control))
+		{
+			ControlSlot->SetPadding(FMargin(0.0f, 22.0f, 0.0f, 0.0f));
+		}
+		if (UVerticalBoxSlot* RowSlot = Section->AddChildToVerticalBox(Row))
+		{
+			RowSlot->SetPadding(RowPadding);
+		}
+		return;
+	}
+
+	UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	if (UHorizontalBoxSlot* WordsSlot = Row->AddChildToHorizontalBox(Words))
+	{
+		WordsSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+		WordsSlot->SetVerticalAlignment(VAlign_Center);
+	}
+	if (UHorizontalBoxSlot* ControlSlot = Row->AddChildToHorizontalBox(Control))
+	{
+		ControlSlot->SetVerticalAlignment(VAlign_Center);
+		ControlSlot->SetPadding(FMargin(28.0f, 0.0f, 0.0f, 0.0f));
+	}
+	if (UVerticalBoxSlot* RowSlot = Section->AddChildToVerticalBox(Row))
+	{
+		RowSlot->SetPadding(RowPadding);
+	}
+}
+
+void URammsSettingsPanel::AddInfoRow(UVerticalBox* Section, const FText& Title, const FText& Value)
+{
+	if (RowsInSection++ > 0)
+	{
+		USizeBox* Line = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+		Line->SetHeightOverride(2.0f);
+		UBorder* LineFill = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
+		LineFill->SetBrush(RoundedBrush(Divider(), 0.0f));
+		Line->SetContent(LineFill);
+		if (UVerticalBoxSlot* LineSlot = Section->AddChildToVerticalBox(Line))
+		{
+			LineSlot->SetPadding(FMargin(32.0f, 0.0f));
+		}
+	}
+	// The name keeps its width and the value takes the rest, wrapping there: a value is the long
+	// part (a version string, several addresses), a name never is.
+	UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	if (UHorizontalBoxSlot* TitleSlot = Row->AddChildToHorizontalBox(MakeText(Title, RowTitleSize, TEXT("Medium"), TextPrimary())))
+	{
+		TitleSlot->SetVerticalAlignment(VAlign_Top);
+	}
+	UTextBlock* ValueText = MakeText(Value, RowDescriptionSize + 2.0f, TEXT("Default"), TextSecondary(), true);
+	ValueText->SetJustification(ETextJustify::Right);
+	if (UHorizontalBoxSlot* ValueSlot = Row->AddChildToHorizontalBox(ValueText))
+	{
+		ValueSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+		ValueSlot->SetVerticalAlignment(VAlign_Center);
+		ValueSlot->SetPadding(FMargin(28.0f, 2.0f, 0.0f, 0.0f));
+	}
+	if (UVerticalBoxSlot* RowSlot = Section->AddChildToVerticalBox(Row))
+	{
+		RowSlot->SetPadding(FMargin(32.0f, 24.0f, 32.0f, 24.0f));
+	}
+}
+
+UTextBlock* URammsSettingsPanel::MakeText(const FText& Text, float Size, FName Typeface, const FLinearColor& Colour, bool bWrap)
+{
+	UTextBlock* Block = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
+	Block->SetText(Text);
+	Block->SetFont(Font(Size, Typeface));
+	Block->SetColorAndOpacity(FSlateColor(Colour));
+	Block->SetAutoWrapText(bWrap);
+	return Block;
+}
+
+// ── Values ──────────────────────────────────────────────
+
+void URammsSettingsPanel::SyncFromSettings(bool bInstant)
+{
+	const URammsUserSettings* Settings = URammsUserSettings::Get();
+	if (ProjectionControl)
+	{
+		// The method in use, which until the operator picks one is the level's own.
+		const URammsSettingsSubsystem* Subsystem = URammsSettingsSubsystem::Get(this);
+		const ERammsProjectionMethod   Method = Subsystem ? Subsystem->GetProjectionInUse() : Settings->ProjectionMethod;
+		ProjectionControl->SetSelectedIndex(static_cast<int32>(Method));
+	}
+	UpdateProjectionHint();
+	if (HoldControl)
+	{
+		HoldControl->SetValue(Settings->DetectionBoxHoldSeconds);
+	}
+	if (FadeControl)
+	{
+		FadeControl->SetIsOn(Settings->bFadeAgingDetectionBoxes, bInstant);
+	}
+	if (LabelsControl)
+	{
+		LabelsControl->SetIsOn(Settings->bShowDetectionLabels, bInstant);
+	}
+	if (ScaleControl)
+	{
+		ScaleControl->SetValue(Settings->InterfaceScale);
+	}
+}
+
+void URammsSettingsPanel::UpdateProjectionHint()
+{
+	if (!ProjectionHint || !ProjectionControl)
+	{
+		return;
+	}
+	switch (static_cast<ERammsProjectionMethod>(ProjectionControl->GetSelectedIndex()))
+	{
+		case ERammsProjectionMethod::Depth3D:
+			ProjectionHint->SetText(LOCTEXT("Hint3D", "The depth camera's 3D reconstruction: images land on the shapes the robot measured."));
+			break;
+		case ERammsProjectionMethod::Ellipsoid:
+			ProjectionHint->SetText(LOCTEXT("HintEllipsoid", "Flat images projected onto a dome around the robot."));
+			break;
+		case ERammsProjectionMethod::Plane:
+			ProjectionHint->SetText(LOCTEXT("HintPlane", "Flat images projected onto a plane."));
+			break;
+		default:
+			ProjectionHint->SetText(FText::GetEmpty());
+			break;
+	}
+}
+
+void URammsSettingsPanel::HandleSettingChanged(FName SettingName)
+{
+	// A reset (None) or a change made somewhere other than this panel: show what is now set. Not
+	// instant, so a switch the user just flipped keeps sliding, and one a reset moved slides too.
+	SyncFromSettings(false);
+}
+
+// ── Open / close ────────────────────────────────────────
+
+void URammsSettingsPanel::NativeConstruct()
+{
+	Super::NativeConstruct();
+	if (URammsSettingsSubsystem* Settings = URammsSettingsSubsystem::Get(this))
+	{
+		Settings->OnSettingsChanged.AddUniqueDynamic(this, &URammsSettingsPanel::HandleSettingChanged);
+	}
+	UpdateLayout();
+}
+
+void URammsSettingsPanel::NativeDestruct()
+{
+	if (URammsSettingsSubsystem* Settings = URammsSettingsSubsystem::Get(this))
+	{
+		Settings->OnSettingsChanged.RemoveDynamic(this, &URammsSettingsPanel::HandleSettingChanged);
+	}
+	Super::NativeDestruct();
+}
+
+void URammsSettingsPanel::Open()
+{
+	bClosing = false;
+	SyncFromSettings();
+	if (Scroll)
+	{
+		Scroll->ScrollToStart();
+	}
+	SetKeyboardFocus();
+}
+
+void URammsSettingsPanel::Reopen()
+{
+	if (bClosing)
+	{
+		bClosing = false;
+		SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+	}
+	SetKeyboardFocus();
+}
+
+void URammsSettingsPanel::Close()
+{
+	bClosing = true;
+	// Not hit-testable while it fades: a second tap during the fade goes to whatever is under it.
+	SetVisibility(ESlateVisibility::HitTestInvisible);
+}
+
+void URammsSettingsPanel::HandleScrimClicked()
+{
+	Close();
+}
+
+void URammsSettingsPanel::HandleCloseClicked()
+{
+	Close();
+}
+
+void URammsSettingsPanel::HandleResetClicked()
+{
+	if (URammsSettingsSubsystem* Settings = URammsSettingsSubsystem::Get(this))
+	{
+		Settings->ResetToDefaults();
+	}
+}
+
+void URammsSettingsPanel::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
+{
+	Super::NativeTick(MyGeometry, InDeltaTime);
+	UpdateLayout();
+
+	const float Target = bClosing ? 0.0f : 1.0f;
+	if (Shown != Target)
+	{
+		const float Step = FMath::Min(InDeltaTime, 0.1f) / AnimSeconds;
+		Shown = Target > Shown ? FMath::Min(Target, Shown + Step) : FMath::Max(Target, Shown - Step);
+		ApplyShown();
+	}
+	if (bClosing && Shown <= 0.0f)
+	{
+		URammsSettingsSubsystem* Settings = URammsSettingsSubsystem::Get(this);
+		RemoveFromParent();
+		// Hand keyboard and gamepad focus back to the game, which had it before the panel took it.
+		if (FSlateApplication::IsInitialized())
+		{
+			FSlateApplication::Get().SetAllUserFocusToGameViewport();
+		}
+		if (Settings)
+		{
+			Settings->NotifyPanelClosed(this);
+		}
+	}
+	else if (!bClosing && GetVisibility() != ESlateVisibility::SelfHitTestInvisible)
+	{
+		SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+	}
+}
+
+void URammsSettingsPanel::ApplyShown()
+{
+	// Ease out: fast at first, settling into place.
+	const float Eased = 1.0f - (1.0f - Shown) * (1.0f - Shown);
+	if (Scrim)
+	{
+		Scrim->SetRenderOpacity(Eased);
+	}
+	if (CardBox)
+	{
+		CardBox->SetRenderOpacity(Eased);
+		CardBox->SetRenderTranslation(FVector2D(0.0f, (1.0f - Eased) * 40.0f));
+	}
+}
+
+void URammsSettingsPanel::UpdateLayout()
+{
+	if (!CardBox)
+	{
+		return;
+	}
+	// In Slate units, so the card keeps the same margins whatever the DPI and interface scale.
+	const float		Scale = FMath::Max(UWidgetLayoutLibrary::GetViewportScale(this), 0.01f);
+	const FVector2D View = UWidgetLayoutLibrary::GetViewportSize(this) / Scale;
+	if (View.X <= 1.0 || View.Equals(LaidOutFor, 0.5))
+	{
+		return;
+	}
+	LaidOutFor = View;
+	// Most of the screen either way up: the full width less a margin in portrait, a centred column
+	// in landscape (lines of text much wider than this are hard to read), and the full height less a
+	// margin. The card is only as tall as its content when that is shorter.
+	const bool	bPortrait = View.Y >= View.X;
+	const float Width = bPortrait ? View.X - 2.0f * CardMargin : FMath::Min(View.X - 2.0f * CardMargin, FMath::Max(CardMaxWidth, View.X * 0.62f));
+	const float Height = View.Y - 2.0f * CardMargin;
+	CardBox->SetWidthOverride(FMath::Max(Width, 320.0f));
+	CardBox->SetMaxDesiredHeight(FMath::Max(Height, 320.0f));
+	CardSize = FVector2D(FMath::Max(Width, 320.0f), FMath::Max(Height, 320.0f));
+}
+
+// ── Input ───────────────────────────────────────────────
+
+FReply URammsSettingsPanel::NativeOnKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent)
+{
+	const FKey Key = InKeyEvent.GetKey();
+	if (Key == EKeys::Escape || Key == EKeys::Gamepad_FaceButton_Right || Key == EKeys::Android_Back)
+	{
+		Close();
+		return FReply::Handled();
+	}
+	return Super::NativeOnKeyDown(InGeometry, InKeyEvent);
+}
+
+FReply URammsSettingsPanel::NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
+{
+	return FReply::Handled();
+}
+
+FReply URammsSettingsPanel::NativeOnMouseButtonUp(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
+{
+	return FReply::Handled();
+}
+
+FReply URammsSettingsPanel::NativeOnMouseWheel(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
+{
+	return FReply::Handled();
+}
+
+FReply URammsSettingsPanel::NativeOnTouchStarted(const FGeometry& InGeometry, const FPointerEvent& InGestureEvent)
+{
+	return FReply::Handled();
+}
+
+FReply URammsSettingsPanel::NativeOnTouchEnded(const FGeometry& InGeometry, const FPointerEvent& InGestureEvent)
+{
+	return FReply::Handled();
+}
+
+FReply URammsSettingsPanel::NativeOnTouchMoved(const FGeometry& InGeometry, const FPointerEvent& InGestureEvent)
+{
+	// A drag on the dimmed area or the card must not orbit the camera behind the panel.
+	return FReply::Handled();
+}
+
+FReply URammsSettingsPanel::NativeOnMouseMove(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
+{
+	return FReply::Handled();
+}
+
+FReply URammsSettingsPanel::NativeOnMouseButtonDoubleClick(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
+{
+	return FReply::Handled();
+}
+
+#undef LOCTEXT_NAMESPACE

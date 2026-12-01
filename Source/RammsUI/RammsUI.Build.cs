@@ -50,7 +50,9 @@ public class RammsUI : ModuleRules
 			new string[]
 			{
 				"Json",          // FJsonObject/FJsonSerializer used by StreamCameraBridge
-				"JsonUtilities"  // FJsonObjectConverter used by RammsJsonLibrary
+				"JsonUtilities", // FJsonObjectConverter used by RammsJsonLibrary
+				"Sockets",       // URammsSettingsPanel shows the device's IP addresses
+				"EngineSettings" // UGeneralProjectSettings: the version URammsSettingsPanel shows
 			}
 			);
 

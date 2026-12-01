@@ -192,6 +192,13 @@ public:
 	UFUNCTION(BlueprintPure, Category = "RAMMS|Detection")
 	const FRammsDetectionWorldPoint& GetDetection() const { return Detection; }
 
+	/**
+	 * When (world time) the push carrying this detection arrived. SetDetection takes the current
+	 * time; the markers component passes the push's own time here, so re-resolving the same push
+	 * when a camera moves does not restart the age carried on from time_since_detection_s.
+	 */
+	void SetDetectionReceivedTime(double WorldTime) { DetectionReceivedTime = WorldTime; }
+
 	/** Tell the robot this object was tapped. Public so a Blueprint marker can report the same way. */
 	UFUNCTION(BlueprintCallable, Category = "RAMMS|Detection")
 	void ReportTapped() const;
@@ -479,6 +486,39 @@ public:
 	float DerivedDropoutHoldSeconds = 0.5f;
 
 	/**
+	 * Remove a marker once the robot has not seen its object for this long; negative keeps every
+	 * marker for as long as the producer goes on reporting it (the default, and how this worked
+	 * before the setting existed).
+	 *
+	 * The age is the producer's time_since_detection_s, with 0.25 s of slack. Once a push is more
+	 * than a second old (the pushes have stopped) the age runs on from it, so a box still goes when its
+	 * object has been out of sight that long; it does not run on before that, or an object the robot
+	 * sees on every push would blink out between pushes under a short hold. An object with no
+	 * time_since_detection_s has no age and is never removed by this. A tracked object the producer
+	 * still reports comes back as soon as it is seen again (its age drops below the limit).
+	 *
+	 * The operator's setting (URammsUserSettings::DetectionBoxHoldSeconds) sets this on every
+	 * component in the world through URammsSettingsSubsystem.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Detection", meta = (UIMin = "-1", UIMax = "120", Units = "s"))
+	float HideUnseenAfterSeconds = -1.0f;
+
+	/** Set HideUnseenAfterSeconds and apply it at once to the markers already up. */
+	UFUNCTION(BlueprintCallable, Category = "RAMMS|Detection")
+	void SetHideUnseenAfterSeconds(float Seconds);
+
+	/**
+	 * The objects of the last push that have no marker because they went unseen for longer than
+	 * HideUnseenAfterSeconds. URammsDetectionPOILayer leaves them out too, so an object whose box
+	 * timed out does not come back as a flat POI in its place.
+	 */
+	const TSet<FName>& GetAgedOutIds() const { return AgedOutIds; }
+
+	/** Set every spawned marker's bDimWhenStale (and that of markers spawned later). */
+	UFUNCTION(BlueprintCallable, Category = "RAMMS|Detection")
+	void SetDimMarkersWhenStale(bool bDim);
+
+	/**
 	 * Draw each resolved detection with the debug renderer: an oriented box where a size was sent,
 	 * a cross where only a point is known, and the class name beside it.
 	 *
@@ -649,6 +689,24 @@ private:
 
 	/** Kept so an extrinsic update can be re-applied without waiting for the next push. */
 	FString LastPayload;
+
+	/** Whether a point is older than HideUnseenAfterSeconds (see GetHoldAge). */
+	bool IsTooOldToShow(const FRammsDetectionWorldPoint& Point, double ReceivedTime) const;
+
+	/** The producer's age, run on by the time since the push once that is longer than pushes come. */
+	double GetHoldAge(float ProducerAgeSeconds, double ReceivedTime) const;
+
+	/** Destroy the markers whose objects have now gone unseen for HideUnseenAfterSeconds. */
+	void RemoveMarkersTooOldToShow();
+
+	/** See GetAgedOutIds. */
+	TSet<FName> AgedOutIds;
+
+	/** World time the current WorldPoints arrived, so their ages run on between pushes. */
+	double WorldPointsReceivedTime = 0.0;
+
+	/** Overrides the spawned markers' bDimWhenStale when set (SetDimMarkersWhenStale). */
+	TOptional<bool> DimMarkersOverride;
 
 	/** Each derived object's last good location and when it was derived (FPlatformTime), for DerivedDropoutHoldSeconds. */
 	TMap<FName, TPair<FVector, double>> LastDerived;

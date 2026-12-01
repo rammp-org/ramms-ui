@@ -8,6 +8,7 @@
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
 #include "RammsDetectionWorldMarkers.h"
+#include "RammsSettingsSubsystem.h"
 #include "Rendering/DrawElements.h"
 #include "Styling/CoreStyle.h"
 #include "UI/RammsUIStyle.h"
@@ -36,6 +37,16 @@ URammsDetectionWorldLabels::URammsDetectionWorldLabels()
 	// whatever the text turns out to be, so changing the font size cannot leave the corners wrong.
 	PlateBrush.DrawAs = ESlateBrushDrawType::RoundedBox;
 	PlateBrush.OutlineSettings.RoundingType = ESlateBrushRoundingType::HalfHeightRadius;
+}
+
+void URammsDetectionWorldLabels::NativeConstruct()
+{
+	Super::NativeConstruct();
+	// The operator's "box labels" setting, for a HUD built after the settings were applied.
+	if (URammsSettingsSubsystem* Settings = URammsSettingsSubsystem::Get(this))
+	{
+		Settings->ApplyTo(this);
+	}
 }
 
 TSharedRef<SWidget> URammsDetectionWorldLabels::RebuildWidget()
