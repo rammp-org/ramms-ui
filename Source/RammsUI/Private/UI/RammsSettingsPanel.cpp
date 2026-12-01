@@ -39,6 +39,18 @@ using namespace RammsSettingsTheme;
 namespace RammsSettingsPanelPrivate
 {
 	/** The interface sizes the slider steps through. */
+	/** A depth in cm as the panel writes it: "5 cm" below a metre, "1.5 m" from there. */
+	static FText DepthText(float CM)
+	{
+		FNumberFormattingOptions Options;
+		Options.MaximumFractionalDigits = 1;
+		if (CM >= 100.0f)
+		{
+			return FText::Format(LOCTEXT("DepthMetres", "{0} m"), FText::AsNumber(CM / 100.0f, &Options));
+		}
+		return FText::Format(LOCTEXT("DepthCentimetres", "{0} cm"), FText::AsNumber(CM, &Options));
+	}
+
 	static TArray<float> ScaleSteps()
 	{
 		TArray<float> Steps;
@@ -289,6 +301,18 @@ void URammsSettingsPanel::BuildContent(UVerticalBox* Sections)
 		}
 		AddRow(Section, LOCTEXT("ProjectionTitle", "Projection method"),
 			LOCTEXT("ProjectionDesc", "How the camera images are drawn into the 3D scene."), Control, true);
+
+		// The 3D depth mesh's limits: only for "3D depth" (UpdatePGMRows).
+		PGMStretchControl = MakePGMSlider(URammsUserSettings::GetPGMStretchSteps(), [](URammsSettingsSubsystem* Settings, float CM) { Settings->SetPGMMaxEdgeStretch(CM); });
+		PGMRows.Append(AddRow(Section, LOCTEXT("PGMStretchTitle", "3D edge limit"),
+			LOCTEXT("PGMStretchDesc", "Drops 3D surfaces stretched across a jump in depth, such as an object's edge against what is behind it. Lower drops more of them and leaves more gaps. Applies when you let go."),
+			PGMStretchControl, true));
+		PGMMinDepthControl = MakePGMSlider(URammsUserSettings::GetPGMMinDepthSteps(), [](URammsSettingsSubsystem* Settings, float CM) { Settings->SetPGMMinDepth(CM); });
+		PGMRows.Append(AddRow(Section, LOCTEXT("PGMMinTitle", "3D nearest depth"),
+			LOCTEXT("PGMMinDesc", "The depth camera's view nearer than this is left out."), PGMMinDepthControl, true));
+		PGMMaxDepthControl = MakePGMSlider(URammsUserSettings::GetPGMMaxDepthSteps(), [](URammsSettingsSubsystem* Settings, float CM) { Settings->SetPGMMaxDepth(CM); });
+		PGMRows.Append(AddRow(Section, LOCTEXT("PGMMaxTitle", "3D farthest depth"),
+			LOCTEXT("PGMMaxDesc", "The depth camera's view farther than this is left out."), PGMMaxDepthControl, true));
 	}
 
 	// ── 3D detections
@@ -326,6 +350,30 @@ void URammsSettingsPanel::BuildContent(UVerticalBox* Sections)
 		});
 		AddRow(Section, LOCTEXT("LabelsTitle", "Box labels"),
 			LOCTEXT("LabelsDesc", "Show each object's name above its box."), LabelsControl, false);
+	}
+
+	// ── Zoom: for anyone who cannot pinch
+	{
+		UVerticalBox* Section = AddSection(Sections, LOCTEXT("ZoomSection", "Zoom"));
+		ZoomButtonControl = WidgetTree->ConstructWidget<URammsSettingsSwitch>(URammsSettingsSwitch::StaticClass());
+		ZoomButtonControl->OnChanged.AddWeakLambda(this, [this](bool bOn) {
+			if (URammsSettingsSubsystem* Settings = URammsSettingsSubsystem::Get(this))
+			{
+				Settings->SetShowZoomButton(bOn);
+			}
+		});
+		AddRow(Section, LOCTEXT("ZoomButtonTitle", "Zoom button"),
+			LOCTEXT("ZoomButtonDesc", "A button at the bottom right of the 3D view that opens a zoom slider."), ZoomButtonControl, false);
+
+		ZoomGestureControl = WidgetTree->ConstructWidget<URammsSettingsSwitch>(URammsSettingsSwitch::StaticClass());
+		ZoomGestureControl->OnChanged.AddWeakLambda(this, [this](bool bOn) {
+			if (URammsSettingsSubsystem* Settings = URammsSettingsSubsystem::Get(this))
+			{
+				Settings->SetDoubleTapDragZoom(bOn);
+			}
+		});
+		AddRow(Section, LOCTEXT("ZoomGestureTitle", "Double-tap and drag to zoom"),
+			LOCTEXT("ZoomGestureDesc", "Tap the 3D view, then touch it again and slide down to zoom in or up to zoom out, with one finger."), ZoomGestureControl, false);
 	}
 
 	// ── Display
@@ -387,6 +435,19 @@ void URammsSettingsPanel::BuildContent(UVerticalBox* Sections)
 	{
 		QuitSlot->SetPadding(FMargin(12.0f, 0.0f, 0.0f, 0.0f));
 	}
+}
+
+URammsSettingsSlider* URammsSettingsPanel::MakePGMSlider(const TArray<float>& Steps, TFunction<void(URammsSettingsSubsystem*, float)> Set)
+{
+	URammsSettingsSlider* Slider = WidgetTree->ConstructWidget<URammsSettingsSlider>(URammsSettingsSlider::StaticClass());
+	Slider->Setup(Steps, [](float CM) { return RammsSettingsPanelPrivate::DepthText(CM); });
+	Slider->OnCommitted.AddWeakLambda(this, [this, Set](float CM) {
+		if (URammsSettingsSubsystem* Settings = URammsSettingsSubsystem::Get(this))
+		{
+			Set(Settings, CM);
+		}
+	});
+	return Slider;
 }
 
 UButton* URammsSettingsPanel::MakeTextButton(FName Name, const FText& Label, const FLinearColor& Fill, const FLinearColor& Hover, const FLinearColor& Pressed, float MinWidth)
@@ -498,12 +559,12 @@ UVerticalBox* URammsSettingsPanel::AddSection(UVerticalBox* Sections, const FTex
 	return Rows;
 }
 
-void URammsSettingsPanel::AddDivider(UVerticalBox* Section)
+UWidget* URammsSettingsPanel::AddDivider(UVerticalBox* Section)
 {
 	// A line between rows of a section, none above its first.
 	if (RowsInSection++ == 0)
 	{
-		return;
+		return nullptr;
 	}
 	USizeBox* Line = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
 	Line->SetHeightOverride(2.0f);
@@ -514,11 +575,16 @@ void URammsSettingsPanel::AddDivider(UVerticalBox* Section)
 	{
 		LineSlot->SetPadding(FMargin(32.0f, 0.0f));
 	}
+	return Line;
 }
 
-void URammsSettingsPanel::AddRow(UVerticalBox* Section, const FText& Title, const FText& Description, UWidget* Control, bool bControlBelow)
+TArray<UWidget*> URammsSettingsPanel::AddRow(UVerticalBox* Section, const FText& Title, const FText& Description, UWidget* Control, bool bControlBelow)
 {
-	AddDivider(Section);
+	TArray<UWidget*> Added;
+	if (UWidget* Line = AddDivider(Section))
+	{
+		Added.Add(Line);
+	}
 
 	UVerticalBox* Words = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 	Words->AddChildToVerticalBox(MakeText(Title, RowTitleSize, TEXT("Medium"), TextPrimary(), true));
@@ -545,7 +611,8 @@ void URammsSettingsPanel::AddRow(UVerticalBox* Section, const FText& Title, cons
 		{
 			RowSlot->SetPadding(RowPadding);
 		}
-		return;
+		Added.Add(Row);
+		return Added;
 	}
 
 	UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
@@ -563,6 +630,8 @@ void URammsSettingsPanel::AddRow(UVerticalBox* Section, const FText& Title, cons
 	{
 		RowSlot->SetPadding(RowPadding);
 	}
+	Added.Add(Row);
+	return Added;
 }
 
 UTextBlock* URammsSettingsPanel::AddInfoRow(UVerticalBox* Section, const FText& Title, const FText& Value)
@@ -680,10 +749,54 @@ void URammsSettingsPanel::SyncFromSettings(bool bInstant)
 	{
 		ScaleControl->SetValue(Settings->InterfaceScale);
 	}
+	if (const URammsSettingsSubsystem* Subsystem = URammsSettingsSubsystem::Get(this))
+	{
+		// The limits in use: the scene's own until the operator moves a slider.
+		float Stretch = 0.0f, MinDepth = 0.0f, MaxDepth = 0.0f;
+		Subsystem->GetPGMInUse(Stretch, MinDepth, MaxDepth);
+		if (PGMStretchControl)
+		{
+			PGMStretchControl->SetValue(Stretch);
+		}
+		if (PGMMinDepthControl)
+		{
+			PGMMinDepthControl->SetValue(MinDepth);
+		}
+		if (PGMMaxDepthControl)
+		{
+			PGMMaxDepthControl->SetValue(MaxDepth);
+		}
+	}
+	if (ZoomButtonControl)
+	{
+		ZoomButtonControl->SetIsOn(Settings->bShowZoomButton, bInstant);
+	}
+	if (ZoomGestureControl)
+	{
+		ZoomGestureControl->SetIsOn(Settings->bDoubleTapDragZoom, bInstant);
+	}
+}
+
+void URammsSettingsPanel::UpdatePGMRows()
+{
+	const bool bShow = ProjectionControl && static_cast<ERammsProjectionMethod>(ProjectionControl->GetSelectedIndex()) == ERammsProjectionMethod::Depth3D;
+	for (UWidget* Row : PGMRows)
+	{
+		if (Row)
+		{
+			Row->SetVisibility(bShow ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+		}
+	}
+}
+
+bool URammsSettingsPanel::ArePGMRowsShown() const
+{
+	return PGMRows.Num() > 0 && PGMRows.Last() && PGMRows.Last()->GetVisibility() != ESlateVisibility::Collapsed;
 }
 
 void URammsSettingsPanel::UpdateProjectionHint()
 {
+	UpdatePGMRows();
 	if (!ProjectionHint || !ProjectionControl)
 	{
 		return;

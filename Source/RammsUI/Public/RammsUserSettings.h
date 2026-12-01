@@ -49,6 +49,27 @@ public:
 	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Projection")
 	bool bProjectionChosen = false;
 
+	// ── 3D depth (PGM) ──────────────────────────────────
+	// Sent as the OnPGMStretchChanged / OnPGMMinDepthChanged / OnPGMMaxDepthChanged UI events, which
+	// BP_MobileDisplayActor hands to its URammsCameraProjectionManager. Negative: the operator has not
+	// set it, and the scene keeps its own value (which the panel shows).
+
+	/**
+	 * The longest edge, in cm, a triangle of the 3D depth mesh may have. Longer ones are dropped:
+	 * they are the smears stretched across a jump in depth, such as an object's edge against what is
+	 * behind it. Lower drops more of them and leaves more holes.
+	 */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Projection", meta = (Units = "cm"))
+	float PGMMaxEdgeStretchCM = -1.0f;
+
+	/** Depth nearer than this (cm) is ignored by the 3D depth mesh. */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Projection", meta = (Units = "cm"))
+	float PGMMinDepthCM = -1.0f;
+
+	/** Depth farther than this (cm) is ignored by the 3D depth mesh. */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Projection", meta = (Units = "cm"))
+	float PGMMaxDepthCM = -1.0f;
+
 	// ── 3D detections ───────────────────────────────────
 
 	/**
@@ -76,6 +97,22 @@ public:
 	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Display", meta = (ClampMin = "0.6", ClampMax = "2.0"))
 	float InterfaceScale = 1.0f;
 
+	// ── Zoom ────────────────────────────────────────────
+
+	/**
+	 * A zoom button at the bottom right of the 3D scene, which opens a zoom slider: zooming the
+	 * camera without a pinch. Shown while the camera in use can zoom (IRammsCameraZoom).
+	 */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Zoom")
+	bool bShowZoomButton = true;
+
+	/**
+	 * Double-tap and drag on the scene to zoom, with one finger: tap, touch again at once and slide
+	 * down to zoom in or up to zoom out (as in map apps). See URammsWorldTapLayer.
+	 */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Zoom")
+	bool bDoubleTapDragZoom = true;
+
 	/** Write the values to GameUserSettings.ini now. */
 	UFUNCTION(BlueprintCallable, Category = "Settings")
 	void Save();
@@ -85,4 +122,9 @@ public:
 
 	/** The hold times the panel's slider steps through, in seconds; the last step means "always". */
 	static const TArray<float>& GetHoldSteps();
+
+	/** The steps of the panel's 3D depth sliders, in cm. */
+	static const TArray<float>& GetPGMStretchSteps();
+	static const TArray<float>& GetPGMMinDepthSteps();
+	static const TArray<float>& GetPGMMaxDepthSteps();
 };

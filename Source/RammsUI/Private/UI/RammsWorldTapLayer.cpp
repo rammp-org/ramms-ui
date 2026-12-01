@@ -13,6 +13,9 @@
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "InputCoreTypes.h"
+#include "RammsCameraZoom.h"
+#include "RammsUserSettings.h"
+#include "TimerManager.h"
 #include "RammsWorldTappable.h"
 #include "Widgets/SViewport.h"
 
@@ -106,6 +109,12 @@ void URammsWorldTapLayer::NativeDestruct()
 	}
 	TapWatcher.Reset();
 	PendingPointer = INDEX_NONE;
+	ZoomPointer = INDEX_NONE;
+	LastSceneTapTime = -1.0;
+	if (const UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(DelayedBackgroundClick);
+	}
 	Super::NativeDestruct();
 }
 
@@ -130,8 +139,9 @@ FReply URammsWorldTapLayer::PassToScene(const FPointerEvent& PointerEvent, bool 
 		return FReply::Unhandled();
 	}
 
-	// It might be a tap on the background, which the background button should still get.
-	if (BackgroundButton.IsValid() && (bTouch || PointerEvent.GetEffectingButton() == EKeys::LeftMouseButton))
+	// It might be a tap on the background, which the background button should still get, or the
+	// first tap of a double-tap.
+	if (bTouch || PointerEvent.GetEffectingButton() == EKeys::LeftMouseButton)
 	{
 		PendingPointer = static_cast<int32>(PointerEvent.GetPointerIndex());
 		bPendingTouch = bTouch;
@@ -160,12 +170,95 @@ void URammsWorldTapLayer::EndBackgroundPress(const FPointerEvent& PointerEvent)
 	TrackBackgroundPress(PointerEvent);
 
 	// The slop is in Slate units; the event's positions are desktop pixels.
-	const float DPIScale = GetCachedGeometry().Scale > 0.0f ? GetCachedGeometry().Scale : 1.0f;
-	const bool	bTap = PendingTravel <= BackgroundTapSlop * DPIScale && FPlatformTime::Seconds() - PendingTime <= BackgroundTapSeconds;
-	if (bTap && BackgroundButton.IsValid() && BackgroundButton->GetIsEnabled())
+	const bool bTap = PendingTravel <= BackgroundTapSlop * PointerScale() && FPlatformTime::Seconds() - PendingTime <= BackgroundTapSeconds;
+	if (!bTap)
+	{
+		return;
+	}
+	if (!IsZoomGestureOn())
+	{
+		ClickBackground();
+		return;
+	}
+	// It may be the first tap of a double-tap: remember it, and click only once no second press came.
+	LastSceneTapTime = FPlatformTime::Seconds();
+	LastSceneTapPosition = PointerEvent.GetScreenSpacePosition();
+	bLastSceneTapTouch = bPendingTouch;
+	if (UWorld* World = GetWorld(); World && BackgroundButton.IsValid())
+	{
+		World->GetTimerManager().SetTimer(DelayedBackgroundClick, FTimerDelegate::CreateWeakLambda(this, [this]() { ClickBackground(); }),
+			DoubleTapSeconds, false);
+	}
+	else
+	{
+		ClickBackground();
+	}
+}
+
+void URammsWorldTapLayer::ClickBackground()
+{
+	if (BackgroundButton.IsValid() && BackgroundButton->GetIsEnabled())
 	{
 		BackgroundButton->OnClicked.Broadcast();
 	}
+}
+
+float URammsWorldTapLayer::PointerScale() const
+{
+	const float Scale = GetCachedGeometry().Scale;
+	return Scale > 0.0f ? Scale : 1.0f;
+}
+
+bool URammsWorldTapLayer::IsZoomGestureOn() const
+{
+	return bDoubleTapDragZoom && URammsUserSettings::Get()->bDoubleTapDragZoom && URammsCameraZoomLibrary::CanZoom(this);
+}
+
+bool URammsWorldTapLayer::TryBeginDragZoom(const FPointerEvent& PointerEvent, bool bTouch)
+{
+	if (LastSceneTapTime < 0.0 || ZoomPointer != INDEX_NONE)
+	{
+		return false;
+	}
+	const bool bInTime = FPlatformTime::Seconds() - LastSceneTapTime <= DoubleTapSeconds;
+	const bool bNear = FVector2D::Distance(PointerEvent.GetScreenSpacePosition(), LastSceneTapPosition) <= DoubleTapSlop * PointerScale();
+	if (!bInTime || !bNear || bTouch != bLastSceneTapTouch || !IsZoomGestureOn())
+	{
+		return false;
+	}
+	float StartZoom = 0.0f;
+	if (!URammsCameraZoomLibrary::GetZoom(this, StartZoom))
+	{
+		return false;
+	}
+	// The tap was the first of a double-tap, not a tap on the background.
+	LastSceneTapTime = -1.0;
+	if (const UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(DelayedBackgroundClick);
+	}
+	ZoomPointer = static_cast<int32>(PointerEvent.GetPointerIndex());
+	bZoomTouch = bTouch;
+	ZoomStartY = static_cast<float>(PointerEvent.GetScreenSpacePosition().Y);
+	ZoomStartValue = StartZoom;
+	return true;
+}
+
+bool URammsWorldTapLayer::IsZoomPointer(const FPointerEvent& PointerEvent) const
+{
+	return ZoomPointer != INDEX_NONE && static_cast<int32>(PointerEvent.GetPointerIndex()) == ZoomPointer && PointerEvent.IsTouchEvent() == bZoomTouch;
+}
+
+void URammsWorldTapLayer::UpdateDragZoom(const FPointerEvent& PointerEvent)
+{
+	// Down zooms in, up zooms out, as in map apps.
+	const float Travel = (static_cast<float>(PointerEvent.GetScreenSpacePosition().Y) - ZoomStartY) / PointerScale();
+	URammsCameraZoomLibrary::SetZoom(this, FMath::Clamp(ZoomStartValue + Travel / FMath::Max(ZoomDragSpan, 1.0f), 0.0f, 1.0f));
+}
+
+void URammsWorldTapLayer::EndDragZoom()
+{
+	ZoomPointer = INDEX_NONE;
 }
 
 TSharedRef<SWidget> URammsWorldTapLayer::RebuildWidget()
@@ -342,6 +435,10 @@ FReply URammsWorldTapLayer::NativeOnMouseButtonDown(const FGeometry& InGeometry,
 	// (bPassPressesToScene off, or no viewport): let it bubble on to the background button.
 	if (!InMouseEvent.IsTouchEvent())
 	{
+		if (InMouseEvent.GetEffectingButton() == EKeys::LeftMouseButton && TryBeginDragZoom(InMouseEvent, false))
+		{
+			return FReply::Handled().CaptureMouse(TakeWidget());
+		}
 		const FReply Reply = PassToScene(InMouseEvent, false);
 		if (Reply.IsEventHandled())
 		{
@@ -358,10 +455,75 @@ FReply URammsWorldTapLayer::NativeOnTouchStarted(const FGeometry& InGeometry, co
 	{
 		return FReply::Handled();
 	}
+	// The second press of a double-tap zooms, and is kept from the scene so it does not orbit too.
+	if (TryBeginDragZoom(InTouchEvent, true))
+	{
+		return FReply::Handled().CaptureMouse(TakeWidget());
+	}
 	const FReply Reply = PassToScene(InTouchEvent, true);
 	if (Reply.IsEventHandled())
 	{
 		return Reply;
 	}
 	return Super::NativeOnTouchStarted(InGeometry, InTouchEvent);
+}
+
+FReply URammsWorldTapLayer::NativeOnTouchMoved(const FGeometry& InGeometry, const FPointerEvent& InTouchEvent)
+{
+	if (IsZoomPointer(InTouchEvent))
+	{
+		UpdateDragZoom(InTouchEvent);
+		return FReply::Handled();
+	}
+	return Super::NativeOnTouchMoved(InGeometry, InTouchEvent);
+}
+
+FReply URammsWorldTapLayer::NativeOnTouchEnded(const FGeometry& InGeometry, const FPointerEvent& InTouchEvent)
+{
+	if (IsZoomPointer(InTouchEvent))
+	{
+		UpdateDragZoom(InTouchEvent);
+		EndDragZoom();
+		return FReply::Handled().ReleaseMouseCapture();
+	}
+	return Super::NativeOnTouchEnded(InGeometry, InTouchEvent);
+}
+
+FReply URammsWorldTapLayer::NativeOnMouseMove(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
+{
+	if (IsZoomPointer(InMouseEvent))
+	{
+		UpdateDragZoom(InMouseEvent);
+		return FReply::Handled();
+	}
+	return Super::NativeOnMouseMove(InGeometry, InMouseEvent);
+}
+
+FReply URammsWorldTapLayer::NativeOnMouseButtonUp(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
+{
+	if (IsZoomPointer(InMouseEvent) && InMouseEvent.GetEffectingButton() == EKeys::LeftMouseButton)
+	{
+		UpdateDragZoom(InMouseEvent);
+		EndDragZoom();
+		return FReply::Handled().ReleaseMouseCapture();
+	}
+	return Super::NativeOnMouseButtonUp(InGeometry, InMouseEvent);
+}
+
+FReply URammsWorldTapLayer::NativeOnMouseButtonDoubleClick(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
+{
+	// Slate turns the second click of a quick pair into this rather than a button down: a mouse's
+	// double-click-and-drag zooms as a finger's double-tap does, and any other double-click is the
+	// press it would have been.
+	if (!InMouseEvent.IsTouchEvent() && InMouseEvent.GetEffectingButton() == EKeys::LeftMouseButton && TryBeginDragZoom(InMouseEvent, false))
+	{
+		return FReply::Handled().CaptureMouse(TakeWidget());
+	}
+	return NativeOnMouseButtonDown(InGeometry, InMouseEvent);
+}
+
+void URammsWorldTapLayer::NativeOnMouseCaptureLost(const FCaptureLostEvent& CaptureLostEvent)
+{
+	EndDragZoom();
+	Super::NativeOnMouseCaptureLost(CaptureLostEvent);
 }

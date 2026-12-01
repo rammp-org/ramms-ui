@@ -8,6 +8,7 @@
 #include "Framework/Application/SlateApplication.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
+#include "RammsCameraProjectionManager.h"
 #include "RammsDetectionWorldMarkers.h"
 #include "RammsUIEventTypes.h"
 #include "RammsUISubsystem.h"
@@ -16,6 +17,7 @@
 #include "Types/ReflectionMetadata.h"
 #include "UI/RammsDetectionWorldLabels.h"
 #include "UI/RammsSettingsPanel.h"
+#include "UI/RammsZoomControl.h"
 #include "UObject/UObjectIterator.h"
 #include "Widgets/SViewport.h"
 #include "Components/Widget.h"
@@ -47,6 +49,19 @@ namespace RammsSettings
 		Event.bEnabled = bEnabled;
 		UI->BroadcastCustomUIEvent(Event);
 	}
+
+	static void BroadcastFloat(URammsUISubsystem* UI, FName EventName, float Value)
+	{
+		FRammsUIEvent Event;
+		Event.EventName = EventName;
+		Event.FloatValue = Value;
+		UI->BroadcastCustomUIEvent(Event);
+	}
+
+	// The 3D depth events, as WBP_VisualizationControls sends them and BP_MobileDisplayActor handles them.
+	static const FName PGMStretchEvent(TEXT("OnPGMStretchChanged"));
+	static const FName PGMMinDepthEvent(TEXT("OnPGMMinDepthChanged"));
+	static const FName PGMMaxDepthEvent(TEXT("OnPGMMaxDepthChanged"));
 
 #if !UE_BUILD_SHIPPING
 	// Test input for scripts (ramms.UI.Tap, ramms.UI.TapWidget), where nothing can move the real mouse.
@@ -304,6 +319,11 @@ void URammsSettingsSubsystem::Deinitialize()
 		Panel->RemoveFromParent();
 		Panel = nullptr;
 	}
+	if (ZoomControl)
+	{
+		ZoomControl->RemoveFromParent();
+		ZoomControl = nullptr;
+	}
 	// The interface size lives on a global object. Put the project's own back when the last world
 	// using it goes, so leaving a PIE session does not leave the editor's widget previews and the
 	// next session at the operator's size, and forget it, so an edit to it between sessions counts.
@@ -428,6 +448,41 @@ void URammsSettingsSubsystem::SetInterfaceScale(float Scale)
 	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, InterfaceScale));
 }
 
+void URammsSettingsSubsystem::SetPGMMaxEdgeStretch(float CM)
+{
+	URammsUserSettings::Get()->PGMMaxEdgeStretchCM = FMath::Max(0.0f, CM);
+	ApplyPGM();
+	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, PGMMaxEdgeStretchCM));
+}
+
+void URammsSettingsSubsystem::SetPGMMinDepth(float CM)
+{
+	URammsUserSettings::Get()->PGMMinDepthCM = FMath::Max(0.0f, CM);
+	ApplyPGM();
+	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, PGMMinDepthCM));
+}
+
+void URammsSettingsSubsystem::SetPGMMaxDepth(float CM)
+{
+	URammsUserSettings::Get()->PGMMaxDepthCM = FMath::Max(1.0f, CM);
+	ApplyPGM();
+	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, PGMMaxDepthCM));
+}
+
+void URammsSettingsSubsystem::SetShowZoomButton(bool bShow)
+{
+	URammsUserSettings::Get()->bShowZoomButton = bShow;
+	ApplyZoom();
+	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, bShowZoomButton));
+}
+
+void URammsSettingsSubsystem::SetDoubleTapDragZoom(bool bEnable)
+{
+	// Nothing to push: URammsWorldTapLayer reads it as each press arrives.
+	URammsUserSettings::Get()->bDoubleTapDragZoom = bEnable;
+	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, bDoubleTapDragZoom));
+}
+
 void URammsSettingsSubsystem::ResetToDefaults()
 {
 	URammsUserSettings::Get()->ResetToDefaults();
@@ -440,8 +495,10 @@ void URammsSettingsSubsystem::ResetToDefaults()
 	// Reset is an explicit ask, so the projection goes back to 3D depth (what Map_UI starts with)
 	// even though no method counts as chosen any more.
 	ApplyProjection(true);
+	ApplyPGM();
 	ApplyDetections();
 	ApplyDisplay();
+	ApplyZoom();
 	Changed(NAME_None);
 }
 
@@ -461,8 +518,10 @@ void URammsSettingsSubsystem::Changed(FName SettingName)
 void URammsSettingsSubsystem::ApplyAll()
 {
 	ApplyProjection();
+	ApplyPGM();
 	ApplyDetections();
 	ApplyDisplay();
+	ApplyZoom();
 	MirrorToPropertyStore();
 }
 
@@ -478,6 +537,42 @@ ERammsProjectionMethod URammsSettingsSubsystem::GetProjectionInUse() const
 
 void URammsSettingsSubsystem::HandleCustomUIEvent(const FRammsUIEvent& Event)
 {
+	// A 3D depth limit set by something else (WBP_VisualizationControls, the robot's side), or ours
+	// coming back: an operator who set that limit keeps the one now in use, as for the method below.
+	{
+		URammsUserSettings* Settings = URammsUserSettings::Get();
+		float*				Stored = nullptr;
+		FName				Name;
+		if (Event.EventName == RammsSettings::PGMStretchEvent)
+		{
+			Stored = &Settings->PGMMaxEdgeStretchCM;
+			Name = GET_MEMBER_NAME_CHECKED(URammsUserSettings, PGMMaxEdgeStretchCM);
+		}
+		else if (Event.EventName == RammsSettings::PGMMinDepthEvent)
+		{
+			Stored = &Settings->PGMMinDepthCM;
+			Name = GET_MEMBER_NAME_CHECKED(URammsUserSettings, PGMMinDepthCM);
+		}
+		else if (Event.EventName == RammsSettings::PGMMaxDepthEvent)
+		{
+			Stored = &Settings->PGMMaxDepthCM;
+			Name = GET_MEMBER_NAME_CHECKED(URammsUserSettings, PGMMaxDepthCM);
+		}
+		if (Stored)
+		{
+			if (*Stored >= 0.0f && !FMath::IsNearlyEqual(*Stored, Event.FloatValue))
+			{
+				*Stored = Event.FloatValue;
+				Changed(Name);
+			}
+			else
+			{
+				OnSettingsChanged.Broadcast(Name);
+			}
+			return;
+		}
+	}
+
 	// Only a method being switched ON says which one is in use; the offs come with every switch.
 	if (!Event.bEnabled)
 	{
@@ -552,6 +647,107 @@ void URammsSettingsSubsystem::ApplyProjection(bool bForce)
 	if (bEllipsoid)
 	{
 		RammsSettings::BroadcastBool(UI, TEXT("EllipsoidalProjectionEnabled"), true);
+	}
+}
+
+URammsCameraProjectionManager* URammsSettingsSubsystem::FindProjectionManager() const
+{
+	const UWorld*				   World = GetWorld();
+	URammsCameraProjectionManager* Found = nullptr;
+	for (TObjectIterator<URammsCameraProjectionManager> It; It; ++It)
+	{
+		if (It->GetWorld() != World || It->IsTemplate())
+		{
+			continue;
+		}
+		if (It->bEnablePGM)
+		{
+			return *It;
+		}
+		if (!Found)
+		{
+			Found = *It;
+		}
+	}
+	return Found;
+}
+
+void URammsSettingsSubsystem::GetPGMInUse(float& MaxEdgeStretchCM, float& MinDepthCM, float& MaxDepthCM) const
+{
+	const URammsUserSettings*			 Settings = URammsUserSettings::Get();
+	const URammsCameraProjectionManager* Manager = FindProjectionManager();
+	const URammsCameraProjectionManager* Defaults = GetDefault<URammsCameraProjectionManager>();
+	const URammsCameraProjectionManager* Scene = Manager ? Manager : Defaults;
+	// The stored value where there is one, not the manager's: the manager takes a pushed value in an
+	// event handler that may run after whoever is asking.
+	MaxEdgeStretchCM = Settings->PGMMaxEdgeStretchCM >= 0.0f ? Settings->PGMMaxEdgeStretchCM : Scene->MaxEdgeStretchCM;
+	MinDepthCM = Settings->PGMMinDepthCM >= 0.0f ? Settings->PGMMinDepthCM : Scene->MinDepthCM;
+	MaxDepthCM = Settings->PGMMaxDepthCM >= 0.0f ? Settings->PGMMaxDepthCM : Scene->MaxDepthCM;
+}
+
+void URammsSettingsSubsystem::ApplyPGM()
+{
+	URammsUISubsystem* UI = GetWorld() ? GetWorld()->GetSubsystem<URammsUISubsystem>() : nullptr;
+	if (!UI)
+	{
+		return;
+	}
+	// The scene's own values, before anything of ours reaches it: what a reset goes back to.
+	if (!PGMBaseline.IsSet())
+	{
+		if (const URammsCameraProjectionManager* Manager = FindProjectionManager())
+		{
+			PGMBaseline = FVector3f(Manager->MaxEdgeStretchCM, Manager->MinDepthCM, Manager->MaxDepthCM);
+		}
+	}
+	const URammsUserSettings* Settings = URammsUserSettings::Get();
+	auto Push = [&](FName Setting, float Value, float Baseline, FName EventName) {
+		if (Value >= 0.0f)
+		{
+			RammsSettings::BroadcastFloat(UI, EventName, Value);
+		}
+		else if (Touched.Contains(Setting) && PGMBaseline.IsSet())
+		{
+			// Back to unset this session (a reset): the scene's own value again.
+			RammsSettings::BroadcastFloat(UI, EventName, Baseline);
+		}
+	};
+	const FVector3f Base = PGMBaseline.Get(FVector3f::ZeroVector);
+	Push(GET_MEMBER_NAME_CHECKED(URammsUserSettings, PGMMaxEdgeStretchCM), Settings->PGMMaxEdgeStretchCM, Base.X, RammsSettings::PGMStretchEvent);
+	Push(GET_MEMBER_NAME_CHECKED(URammsUserSettings, PGMMinDepthCM), Settings->PGMMinDepthCM, Base.Y, RammsSettings::PGMMinDepthEvent);
+	Push(GET_MEMBER_NAME_CHECKED(URammsUserSettings, PGMMaxDepthCM), Settings->PGMMaxDepthCM, Base.Z, RammsSettings::PGMMaxDepthEvent);
+}
+
+void URammsSettingsSubsystem::ApplyZoom()
+{
+	if (ZoomControl && !ZoomControl->IsInViewport())
+	{
+		// Taken off the viewport by something else (RemoveAllWidgets).
+		ZoomControl = nullptr;
+	}
+	const bool bWanted = URammsUserSettings::Get()->bShowZoomButton;
+	if (!bWanted)
+	{
+		if (ZoomControl)
+		{
+			ZoomControl->RemoveFromParent();
+			ZoomControl = nullptr;
+		}
+		return;
+	}
+	if (ZoomControl)
+	{
+		return;
+	}
+	APlayerController* PC = FindPlayerController();
+	if (!PC)
+	{
+		return;
+	}
+	ZoomControl = CreateWidget<URammsZoomControl>(PC, URammsZoomControl::StaticClass());
+	if (ZoomControl)
+	{
+		ZoomControl->AddToViewport(ZoomControlZOrder);
 	}
 }
 
@@ -634,4 +830,9 @@ void URammsSettingsSubsystem::MirrorToPropertyStore()
 	UI->SetPropertyAsBool(TEXT("Settings.FadeAgingDetectionBoxes"), Settings->bFadeAgingDetectionBoxes);
 	UI->SetPropertyAsBool(TEXT("Settings.ShowDetectionLabels"), Settings->bShowDetectionLabels);
 	UI->SetPropertyAsFloat(TEXT("Settings.InterfaceScale"), Settings->InterfaceScale);
+	UI->SetPropertyAsFloat(TEXT("Settings.PGMMaxEdgeStretchCM"), Settings->PGMMaxEdgeStretchCM);
+	UI->SetPropertyAsFloat(TEXT("Settings.PGMMinDepthCM"), Settings->PGMMinDepthCM);
+	UI->SetPropertyAsFloat(TEXT("Settings.PGMMaxDepthCM"), Settings->PGMMaxDepthCM);
+	UI->SetPropertyAsBool(TEXT("Settings.ShowZoomButton"), Settings->bShowZoomButton);
+	UI->SetPropertyAsBool(TEXT("Settings.DoubleTapDragZoom"), Settings->bDoubleTapDragZoom);
 }

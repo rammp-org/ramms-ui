@@ -28,6 +28,15 @@
 // empty space still closes the engine panel and the portal. A drag only orbits. Every UMG control
 // above this layer still takes its own presses first.
 //
+// DOUBLE-TAP AND DRAG ZOOMS, for anyone who cannot pinch. A tap on the scene, then a press near
+// it within DoubleTapSeconds, starts a zoom instead of an orbit: that second press is not handed
+// to the scene, and the layer keeps the pointer; sliding down zooms in and up zooms out, as in map
+// apps, ZoomDragSpan for the camera's whole range. It zooms the view target (IRammsCameraZoom, through
+// URammsCameraZoomLibrary) and is on while the operator's setting (URammsUserSettings::
+// bDoubleTapDragZoom) and bDoubleTapDragZoom are, and there is a camera to zoom. While it is, a tap's
+// background click waits DoubleTapSeconds, and is dropped when the tap turns out to be the first of
+// a double-tap: closing the portal under a zoom would be a surprise.
+//
 // Z-ORDER IS THE WHOLE INSTALLATION. "Above the background button, below the rest of the UI" is
 // only expressible INSIDE the HUD's own tree -- a widget added to the player screen is either in
 // front of the UI (and steals its presses) or behind the button (and never sees one). Put this as
@@ -82,6 +91,26 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Interaction", meta = (ClampMin = "0"))
 	float BackgroundTapSeconds = 0.5f;
 
+	/** Double-tap and drag on the scene zooms the camera (with the operator's setting on too). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Interaction|Zoom")
+	bool bDoubleTapDragZoom = true;
+
+	/** The most seconds from a tap's release to the press that makes it a double-tap. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Interaction|Zoom", meta = (ClampMin = "0.05", ClampMax = "1"))
+	float DoubleTapSeconds = 0.35f;
+
+	/** The farthest (Slate units) that second press may be from the tap. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Interaction|Zoom", meta = (ClampMin = "0"))
+	float DoubleTapSlop = 80.0f;
+
+	/** How far (Slate units) a double-tap drag moves to go through the camera's whole zoom range. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Interaction|Zoom", meta = (ClampMin = "50"))
+	float ZoomDragSpan = 600.0f;
+
+	/** Whether a double-tap drag is zooming now. */
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Interaction|Zoom")
+	bool IsDragZooming() const { return ZoomPointer != INDEX_NONE; }
+
 	/** How far into the scene a tap reaches, in Unreal units. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Interaction")
 	float TapTraceDistance = 100000.0f;
@@ -123,6 +152,12 @@ protected:
 	virtual void				NativeDestruct() override;
 	virtual FReply				NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
 	virtual FReply				NativeOnTouchStarted(const FGeometry& InGeometry, const FPointerEvent& InTouchEvent) override;
+	virtual FReply				NativeOnTouchMoved(const FGeometry& InGeometry, const FPointerEvent& InTouchEvent) override;
+	virtual FReply				NativeOnTouchEnded(const FGeometry& InGeometry, const FPointerEvent& InTouchEvent) override;
+	virtual FReply				NativeOnMouseMove(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
+	virtual FReply				NativeOnMouseButtonUp(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
+	virtual FReply				NativeOnMouseButtonDoubleClick(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
+	virtual void				NativeOnMouseCaptureLost(const FCaptureLostEvent& CaptureLostEvent) override;
 
 	/** Absolute Slate coordinates -> viewport pixels, which is what deprojection wants. */
 	bool ScreenPositionFromPointer(const FPointerEvent& PointerEvent, FVector2D& OutViewportPixels) const;
@@ -140,6 +175,21 @@ private:
 	void TrackBackgroundPress(const FPointerEvent& PointerEvent);
 	void EndBackgroundPress(const FPointerEvent& PointerEvent);
 
+	/** Click the HUD's background button, as a tap on the scene does. */
+	void ClickBackground();
+
+	/** Whether double-tap-and-drag zoom is on and has a camera to zoom. */
+	bool IsZoomGestureOn() const;
+
+	/** Start a zoom if this press is the second of a double-tap on the scene. */
+	bool TryBeginDragZoom(const FPointerEvent& PointerEvent, bool bTouch);
+	void UpdateDragZoom(const FPointerEvent& PointerEvent);
+	void EndDragZoom();
+	bool IsZoomPointer(const FPointerEvent& PointerEvent) const;
+
+	/** Slate units per desktop pixel's inverse: the layer's geometry scale, 1 before it has one. */
+	float PointerScale() const;
+
 	/** The button this layer sits in (W_RAMMS_UI's BTN_Back), whose click a background tap fires. */
 	TWeakObjectPtr<class UButton> BackgroundButton;
 
@@ -151,4 +201,18 @@ private:
 	FVector2D PendingStart = FVector2D::ZeroVector;
 	double	  PendingTime = 0.0;
 	float	  PendingTravel = 0.0f;
+
+	/** The last tap on the scene: when it was released (negative: none to pair with), where, and how. */
+	double	  LastSceneTapTime = -1.0;
+	FVector2D LastSceneTapPosition = FVector2D::ZeroVector;
+	bool	  bLastSceneTapTouch = false;
+
+	/** A tap's background click, waiting to see whether the tap is the first of a double-tap. */
+	FTimerHandle DelayedBackgroundClick;
+
+	/** The pointer of the double-tap drag zooming now (INDEX_NONE: none), where it started and from what zoom. */
+	int32 ZoomPointer = INDEX_NONE;
+	bool  bZoomTouch = false;
+	float ZoomStartY = 0.0f;
+	float ZoomStartValue = 0.0f;
 };
