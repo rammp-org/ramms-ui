@@ -18,6 +18,7 @@
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
 #include "Framework/Application/SlateApplication.h"
+#include "Kismet/KismetSystemLibrary.h"
 #include "GeneralProjectSettings.h"
 #include "IPAddress.h"
 #include "Misc/App.h"
@@ -257,6 +258,7 @@ void URammsSettingsPanel::NativeOnInitialized()
 		SectionsSlot->SetPadding(FMargin(30.0f, 0.0f, 30.0f, 30.0f));
 	}
 	BuildContent(Sections);
+	BuildQuitDialog(Root);
 
 	SyncFromSettings();
 	ApplyShown();
@@ -361,21 +363,116 @@ void URammsSettingsPanel::BuildContent(UVerticalBox* Sections)
 		AddInfoRow(Section, LOCTEXT("EngineTitle", "Engine"), FText::FromString(EngineText()));
 	}
 
-	// ── Reset
-	UButton* Reset = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), TEXT("ResetButton"));
-	Reset->SetStyle(FlatButton(FLinearColor(1, 1, 1, 0.08f), FLinearColor(1, 1, 1, 0.14f), FLinearColor(1, 1, 1, 0.2f), ControlRadius + 6.0f));
+	// ── Reset and Quit, side by side: precise taps, since they are in the scrolling list.
+	UHorizontalBox* Actions = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("Actions"));
+	if (UVerticalBoxSlot* ActionsSlot = Sections->AddChildToVerticalBox(Actions))
+	{
+		ActionsSlot->SetHorizontalAlignment(HAlign_Center);
+		ActionsSlot->SetPadding(FMargin(0.0f, 40.0f, 0.0f, 12.0f));
+	}
+	UButton* Reset = MakeTextButton(TEXT("ResetButton"), LOCTEXT("Reset", "Reset all settings"), FLinearColor(1, 1, 1, 0.08f), FLinearColor(1, 1, 1, 0.14f), FLinearColor(1, 1, 1, 0.2f), 360.0f);
 	Reset->SetClickMethod(EButtonClickMethod::PreciseClick);
 	Reset->SetTouchMethod(EButtonTouchMethod::PreciseTap);
 	Reset->OnClicked.AddDynamic(this, &URammsSettingsPanel::HandleResetClicked);
-	USizeBox* ResetBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
-	ResetBox->SetHeightOverride(SegmentHeight);
-	ResetBox->SetMinDesiredWidth(360.0f);
-	SetCentredContent(ResetBox, MakeText(LOCTEXT("Reset", "Reset all settings"), ControlTextSize, TEXT("Medium"), TextPrimary()));
-	Reset->SetContent(ResetBox);
-	if (UVerticalBoxSlot* ResetSlot = Sections->AddChildToVerticalBox(Reset))
+	if (UHorizontalBoxSlot* ResetSlot = Actions->AddChildToHorizontalBox(Reset))
 	{
-		ResetSlot->SetHorizontalAlignment(HAlign_Center);
-		ResetSlot->SetPadding(FMargin(0.0f, 40.0f, 0.0f, 12.0f));
+		ResetSlot->SetPadding(FMargin(0.0f, 0.0f, 12.0f, 0.0f));
+	}
+	UButton* Quit = MakeTextButton(TEXT("QuitButton"), FText::Format(LOCTEXT("Quit", "Quit {0}"), FText::FromString(FApp::GetProjectName())), Danger(), DangerHover(),
+		DangerPressed(), 300.0f);
+	Quit->SetClickMethod(EButtonClickMethod::PreciseClick);
+	Quit->SetTouchMethod(EButtonTouchMethod::PreciseTap);
+	Quit->OnClicked.AddDynamic(this, &URammsSettingsPanel::HandleQuitClicked);
+	if (UHorizontalBoxSlot* QuitSlot = Actions->AddChildToHorizontalBox(Quit))
+	{
+		QuitSlot->SetPadding(FMargin(12.0f, 0.0f, 0.0f, 0.0f));
+	}
+}
+
+UButton* URammsSettingsPanel::MakeTextButton(FName Name, const FText& Label, const FLinearColor& Fill, const FLinearColor& Hover, const FLinearColor& Pressed, float MinWidth)
+{
+	using namespace RammsSettingsTheme;
+	UButton* Button = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), Name);
+	Button->SetStyle(FlatButton(Fill, Hover, Pressed, ControlRadius + 6.0f));
+	USizeBox* Box = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+	Box->SetHeightOverride(SegmentHeight);
+	Box->SetMinDesiredWidth(MinWidth);
+	UTextBlock* Text = MakeText(Label, ControlTextSize, TEXT("Medium"), TextPrimary());
+	SetCentredContent(Box, Text);
+	if (USizeBoxSlot* TextSlot = Cast<USizeBoxSlot>(Text->Slot))
+	{
+		TextSlot->SetPadding(FMargin(28.0f, 0.0f));
+	}
+	Button->SetContent(Box);
+	return Button;
+}
+
+void URammsSettingsPanel::BuildQuitDialog(UOverlay* Root)
+{
+	using namespace RammsSettingsTheme;
+
+	// Over the card: a darker backdrop that cancels when tapped, and a small card with the question.
+	UOverlay* Layer = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass(), TEXT("QuitLayer"));
+	Layer->SetVisibility(ESlateVisibility::Collapsed);
+	if (UOverlaySlot* LayerSlot = Root->AddChildToOverlay(Layer))
+	{
+		LayerSlot->SetHorizontalAlignment(HAlign_Fill);
+		LayerSlot->SetVerticalAlignment(VAlign_Fill);
+	}
+	QuitLayer = Layer;
+
+	UButton* Backdrop = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), TEXT("QuitBackdrop"));
+	Backdrop->SetStyle(FlatButton(SRGB(0, 0, 0, 0.45f), SRGB(0, 0, 0, 0.45f), SRGB(0, 0, 0, 0.45f), 0.0f));
+	Backdrop->SetClickMethod(EButtonClickMethod::DownAndUp);
+	Backdrop->SetTouchMethod(EButtonTouchMethod::DownAndUp);
+	Backdrop->OnClicked.AddDynamic(this, &URammsSettingsPanel::HandleQuitCancelled);
+	if (UOverlaySlot* BackdropSlot = Layer->AddChildToOverlay(Backdrop))
+	{
+		BackdropSlot->SetHorizontalAlignment(HAlign_Fill);
+		BackdropSlot->SetVerticalAlignment(VAlign_Fill);
+	}
+
+	USizeBox* DialogBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("QuitDialog"));
+	DialogBox->SetWidthOverride(680.0f);
+	if (UOverlaySlot* DialogSlot = Layer->AddChildToOverlay(DialogBox))
+	{
+		DialogSlot->SetHorizontalAlignment(HAlign_Center);
+		DialogSlot->SetVerticalAlignment(VAlign_Center);
+		DialogSlot->SetPadding(FMargin(CardMargin));
+	}
+	UBorder* Dialog = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
+	Dialog->SetBrush(CardBrush());
+	Dialog->SetPadding(FMargin(48.0f, 40.0f, 48.0f, 40.0f));
+	Dialog->SetVisibility(ESlateVisibility::Visible); // a tap on the dialog is not a tap on the backdrop
+	DialogBox->SetContent(Dialog);
+
+	UVerticalBox* Column = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
+	Dialog->SetContent(Column);
+	const FText Project = FText::FromString(FApp::GetProjectName());
+	Column->AddChildToVerticalBox(MakeText(FText::Format(LOCTEXT("QuitTitle", "Quit {0}?"), Project), RowTitleSize + 6.0f, TEXT("SemiBold"), TextPrimary(), true));
+	if (UVerticalBoxSlot* BodySlot = Column->AddChildToVerticalBox(MakeText(
+			FText::Format(LOCTEXT("QuitBody", "{0} closes on this device until it's started again."), Project), RowDescriptionSize + 2.0f,
+			TEXT("Light"), TextSecondary(), true)))
+	{
+		BodySlot->SetPadding(FMargin(0.0f, 14.0f, 0.0f, 36.0f));
+	}
+
+	// Cancel and Quit, down and up (nothing here scrolls), Quit on the right in the danger red.
+	UHorizontalBox* Buttons = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	Column->AddChildToVerticalBox(Buttons);
+	UButton* Cancel = MakeTextButton(TEXT("QuitCancel"), LOCTEXT("QuitCancel", "Cancel"), FLinearColor(1, 1, 1, 0.08f), FLinearColor(1, 1, 1, 0.14f), FLinearColor(1, 1, 1, 0.2f), 0.0f);
+	Cancel->OnClicked.AddDynamic(this, &URammsSettingsPanel::HandleQuitCancelled);
+	UButton* Confirm = MakeTextButton(TEXT("QuitConfirm"), LOCTEXT("QuitConfirm", "Quit"), Danger(), DangerHover(), DangerPressed(), 0.0f);
+	Confirm->OnClicked.AddDynamic(this, &URammsSettingsPanel::HandleQuitConfirmed);
+	for (UButton* Button : { Cancel, Confirm })
+	{
+		Button->SetClickMethod(EButtonClickMethod::DownAndUp);
+		Button->SetTouchMethod(EButtonTouchMethod::DownAndUp);
+		if (UHorizontalBoxSlot* ButtonSlot = Buttons->AddChildToHorizontalBox(Button))
+		{
+			ButtonSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+			ButtonSlot->SetPadding(FMargin(Button == Cancel ? 0.0f : 10.0f, 0.0f, Button == Cancel ? 10.0f : 0.0f, 0.0f));
+		}
 	}
 }
 
@@ -650,6 +747,7 @@ void URammsSettingsPanel::NativeDestruct()
 void URammsSettingsPanel::Open()
 {
 	bClosing = false;
+	HideQuitConfirm();
 	SyncFromSettings();
 	// The address may have changed since the panel was built (a network joined).
 	if (AddressText)
@@ -690,6 +788,44 @@ void URammsSettingsPanel::HandleScrimClicked()
 void URammsSettingsPanel::HandleCloseClicked()
 {
 	Close();
+}
+
+void URammsSettingsPanel::ShowQuitConfirm()
+{
+	if (QuitLayer)
+	{
+		QuitLayer->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+	}
+	SetKeyboardFocus(); // Escape or back cancels it
+}
+
+void URammsSettingsPanel::HideQuitConfirm()
+{
+	if (QuitLayer)
+	{
+		QuitLayer->SetVisibility(ESlateVisibility::Collapsed);
+	}
+}
+
+bool URammsSettingsPanel::IsQuitConfirmOpen() const
+{
+	return QuitLayer && QuitLayer->GetVisibility() != ESlateVisibility::Collapsed;
+}
+
+void URammsSettingsPanel::HandleQuitClicked()
+{
+	ShowQuitConfirm();
+}
+
+void URammsSettingsPanel::HandleQuitCancelled()
+{
+	HideQuitConfirm();
+}
+
+void URammsSettingsPanel::HandleQuitConfirmed()
+{
+	HideQuitConfirm();
+	UKismetSystemLibrary::QuitGame(this, GetOwningPlayer(), EQuitPreference::Quit, false);
 }
 
 void URammsSettingsPanel::HandleResetClicked()
@@ -784,7 +920,15 @@ FReply URammsSettingsPanel::NativeOnKeyDown(const FGeometry& InGeometry, const F
 	const FKey Key = InKeyEvent.GetKey();
 	if (Key == EKeys::Escape || Key == EKeys::Gamepad_FaceButton_Right || Key == EKeys::Android_Back)
 	{
-		Close();
+		// Back out of the quit dialog first, then the panel.
+		if (IsQuitConfirmOpen())
+		{
+			HideQuitConfirm();
+		}
+		else
+		{
+			Close();
+		}
 		return FReply::Handled();
 	}
 	return Super::NativeOnKeyDown(InGeometry, InKeyEvent);

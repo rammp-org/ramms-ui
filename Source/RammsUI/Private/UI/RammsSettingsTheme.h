@@ -92,6 +92,19 @@ namespace RammsSettingsTheme
 	{
 		return SRGB(118, 128, 154);
 	}
+	// Quit: white text on it is 5:1 (WCAG AA).
+	inline FLinearColor Danger()
+	{
+		return SRGB(200, 60, 60);
+	}
+	inline FLinearColor DangerHover()
+	{
+		return SRGB(220, 72, 72);
+	}
+	inline FLinearColor DangerPressed()
+	{
+		return SRGB(176, 50, 50);
+	}
 	inline FLinearColor ScrimColor()
 	{
 		return FLinearColor(0.0f, 0.0f, 0.02f, 0.5f);

@@ -4,6 +4,10 @@
 // portrait and in landscape, scrolling when its sections do not fit. A tap on the dimmed area, the
 // close button, Escape or the gamepad's back button closes it.
 //
+// Its last row has "Quit <project>", which asks first: a small dialog over the panel, Cancel or
+// Quit. A tap off the dialog, Escape or back cancels it; Quit ends the app (UKismetSystemLibrary::
+// QuitGame), which in the editor ends the play session.
+//
 // Its Connections section shows, live while it is open, the Remote Control HTTP and WebSocket
 // servers and the RMSS stream server (RammsConnectionStatus): for debugging a link that does not work.
 //
@@ -46,6 +50,17 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
 	bool IsClosing() const { return bClosing; }
+
+	/** Ask whether to quit the app: the dialog the panel's Quit button opens. */
+	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
+	void ShowQuitConfirm();
+
+	/** Dismiss that dialog without quitting. */
+	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
+	void HideQuitConfirm();
+
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
+	bool IsQuitConfirmOpen() const;
 
 	/** Show the current values (after a reset, or a change made elsewhere). Instant: the switches
 	 *  jump rather than slide, for when the panel opens. */
@@ -99,9 +114,20 @@ private:
 	void HandleResetClicked();
 
 	UFUNCTION()
+	void HandleQuitClicked();
+
+	UFUNCTION()
+	void HandleQuitCancelled();
+
+	UFUNCTION()
+	void HandleQuitConfirmed();
+
+	UFUNCTION()
 	void HandleSettingChanged(FName SettingName);
 
 	void		  BuildContent(UVerticalBox* Sections);
+	void		  BuildQuitDialog(class UOverlay* Root);
+	UButton*	  MakeTextButton(FName Name, const FText& Label, const FLinearColor& Fill, const FLinearColor& Hover, const FLinearColor& Pressed, float MinWidth);
 	UVerticalBox* AddSection(UVerticalBox* Sections, const FText& Title);
 	void		  AddRow(UVerticalBox* Section, const FText& Title, const FText& Description, UWidget* Control, bool bControlBelow);
 	UTextBlock*	  AddInfoRow(UVerticalBox* Section, const FText& Title, const FText& Value);
@@ -122,6 +148,10 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UScrollBox> Scroll;
+
+	/** The quit dialog and its dimmed backdrop, over the card; collapsed until Quit is pressed. */
+	UPROPERTY(Transient)
+	TObjectPtr<UWidget> QuitLayer;
 
 	UPROPERTY(Transient)
 	TObjectPtr<URammsSettingsSegmented> ProjectionControl;
