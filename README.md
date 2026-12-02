@@ -399,6 +399,17 @@ A camera the operator can zoom from the HUD implements `IRammsCameraZoom` (`GetC
 
 A project whose cameras are Blueprints of their own can adapt them with a C++ component rather than by editing them: RammpUI's `URammpCameraZoomComponent` forwards to its cameras' `BPI_Zoomable`.
 
+## The engine panel — `RAMMS_Panel` (`URammsInteractionPanelBase`)
+
+`RAMMS_Panel` shows the bridge's `InteractionPanel` payloads (`UpdatePanel` on the receiver; rammp-UI-bridge `USER_INPUT_JSON_SCHEMA.md` §6). `W_RAMMS_UI` passes each one to `ApplyPanelJson`, in its C++ parent class `URammsInteractionPanelBase`, which changes only what the payload changes:
+
+- **The same payload again changes nothing.** The same JSON in any key order or spacing sets no text and rebuilds no button, so a button under a finger or the mouse, and the message's scroll position, are left alone. Producers resend panels all the time (the orchestrator when it takes the UI back, an engine on every progress tick).
+- **Otherwise the title, the message and the progress are each set only if they changed**, and a button widget is made only for a button that is new: an unchanged button keeps its widget.
+- **Buttons go in rows**, in order, as many to a row as fit with every label at `MinLabelScale` (0.6) of its own size or more, at most `MaxButtonsPerRow` (4). The rows are made even when they still fit that way (5 buttons: 3 and 2). A long label can have a row to itself. If that takes more than `MaxButtonRows` (3) rows, labels may go down to `CrowdedLabelScale` (0.45) to take fewer, so the message keeps its room. Every label is then drawn at one scale, the largest at which all of them fit. New buttons are hidden for the one frame it takes to measure their labels, so none is seen in a row it then leaves.
+- **The message scrolls** (`SCROLL_Message`) when it is longer than the panel has room for. The panel is 400 to 600 units tall. A new message starts at the top; an unchanged one keeps its place.
+
+`GetButtonRowSizes`, `GetLabelScale`, `GetButtonsCreated` and `GetTextUpdates` report what it did, for tests.
+
 ## Settings panel — `URammsSettingsSubsystem`
 
 The gear at the right of the top bar (`URammsSettingsButton`, in `RAMMS_StatusBar`) opens a settings panel over the whole HUD. It works in portrait and in landscape: the full width less a margin in portrait, a centred column in landscape, as tall as its content up to the screen less a margin, scrolling beyond that. A tap on the dimmed area, the close button, Escape or the gamepad's back button closes it. It goes on the viewport at Z-order 500, above `W_RAMMS_UI`, so an engine panel (`RAMMS_Panel`) that slides in while it is open stays under it.
