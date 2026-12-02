@@ -382,6 +382,7 @@ All widgets inherit from **`URammsBaseWidget`** (`UUserWidget`), which provides:
 
 `URammsWorldTapLayer` sits inside that button, as the first child of the HUD's overlay, so a press on the scene reaches it before anything else:
 
+- **On a 3D box's label** (the name bubbles `URammsDetectionWorldLabels` draws over the scene): it taps that box's marker, so a label selects its object as the box does. The labels layer takes no press itself; the tap layer asks it (`FindLabelMarkerAt`) where it last drew each label, `LabelTapPadding` (8 units) larger for a finger, the nearest label where two overlap.
 - **On something tappable** (`IRammsWorldTappable`: the 3D markers): it traces the view, calls the interface and keeps the press.
 - **On nothing tappable:** it hands the press to the game viewport's own handler and returns its reply, as if no HUD were there. The moves and release that follow reach the viewport too, so a drag orbits the camera. `bPassPressesToScene` off restores the old bubbling to `BTN_Back`.
 - **A tap on the background** (one that moved less than `BackgroundTapSlop` and ended within `BackgroundTapSeconds`) also fires `BTN_Back`'s click. A Slate input watcher sees the release even though the viewport captured it. So tapping empty space still closes the panel or the portal, and a drag only orbits.

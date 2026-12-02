@@ -12,6 +12,7 @@
 // THE FIX. This widget sits inside the HUD, directly above that background button and below
 // everything else in it. A press reaches it first, it traces the view, and:
 //
+//   - it landed on a 3D box's label (URammsDetectionWorldLabels)  -> tap that box's marker, return Handled.
 //   - it hit something implementing IRammsWorldTappable  -> call the interface, return Handled.
 //   - it hit nothing tappable                            -> hand the press to the game viewport.
 //
@@ -200,6 +201,9 @@ private:
 
 	/** Follow this press as one that is a tap off if it ends as a tap. */
 	void ArmSurfacePress(const FPointerEvent& PointerEvent);
+
+	/** Tap the marker whose label (URammsDetectionWorldLabels) is at this absolute position; false if none. */
+	bool TapLabelAt(FVector2D AbsolutePosition);
 
 	/** Send the deselect a tap off means, if the settings allow it. */
 	void PostTapOff();
