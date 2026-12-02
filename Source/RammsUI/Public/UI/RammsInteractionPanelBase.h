@@ -34,6 +34,9 @@ class UVerticalBox;
  *   different size on every button.
  * - The message scrolls (SCROLL_Message) when it is longer than the panel has room for, and keeps its
  *   place while it is unchanged; a new message starts at the top.
+ * - The title is never cut off: on one line while it fits, wrapped onto up to MaxTitleLines lines
+ *   while that fits, and longer than that on one line that scrolls along by itself, pausing
+ *   TitleScrollPause at each end. TXT_Name is put into a horizontal scroll box for that at run time.
  *
  * Bound by name to the designer widgets TXT_Name, TXT_Message, BOX_Commands, ProgressBar and
  * SCROLL_Message; any of them may be missing.
@@ -84,6 +87,14 @@ public:
 	/** How often the title or the message text has been set. */
 	UFUNCTION(BlueprintPure, Category = "Ramms Bridge|Panel")
 	int32 GetTextUpdates() const { return TextUpdates; }
+
+	/** For tests: how the title is laid out now: 0 not yet, 1 on one line, 2 wrapped, 3 scrolling. */
+	UFUNCTION(BlueprintPure, Category = "Ramms Bridge|Panel")
+	int32 GetTitleLayout() const { return static_cast<int32>(TitleLayout); }
+
+	/** For tests: how far the title is scrolled now, and how far it can be (Slate units). */
+	UFUNCTION(BlueprintPure, Category = "Ramms Bridge|Panel")
+	FVector2D GetTitleScroll() const;
 
 protected:
 	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
@@ -146,6 +157,18 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Panel|Buttons", meta = (ClampMin = "0"))
 	float RowGap = 12.0f;
 
+	/** A title longer than one line is wrapped onto up to this many; longer still, it scrolls on one line. */
+	UPROPERTY(EditAnywhere, Category = "Panel|Title", meta = (ClampMin = "1"))
+	int32 MaxTitleLines = 2;
+
+	/** How fast a title too long to wrap scrolls along (Slate units a second); back to its start 3 times as fast. */
+	UPROPERTY(EditAnywhere, Category = "Panel|Title", meta = (ClampMin = "1"))
+	float TitleScrollSpeed = 100.0f;
+
+	/** How long a scrolling title rests at its start and at its end (seconds), so each can be read. */
+	UPROPERTY(EditAnywhere, Category = "Panel|Title", meta = (ClampMin = "0"))
+	float TitleScrollPause = 2.0f;
+
 	/** Width taken for the button area until it has been laid out. */
 	UPROPERTY(EditAnywhere, Category = "Panel|Buttons", meta = (ClampMin = "1"))
 	float FallbackButtonAreaWidth = 520.0f;
@@ -179,6 +202,31 @@ private:
 	bool		  RowFits(float Width, int32 First, int32 Count, float Scale) const;
 	void		 LayoutButtons(bool bForce);
 	void		 SetProgressPercent(float Fraction);
+
+	/** Put TXT_Name into TitleScroll, once. */
+	void EnsureTitleScroll();
+	/** A new title (or a new width): measure it on one line again, then choose how to lay it out. */
+	void RestartTitleLayout();
+	void TickTitle(float DeltaTime);
+
+	enum class ETitleLayout : uint8
+	{
+		None,
+		OneLine,
+		Wrapped,
+		Scrolling,
+	};
+	/** None while it is measured: on one line (unwrapped) first, then, wrapped, whether it fits MaxTitleLines. */
+	ETitleLayout TitleLayout = ETitleLayout::None;
+	int32		 TitleMeasureStep = 0;
+	int32		 TitleMeasureFrames = 0;
+	float		 TitleLineWidth = 0.0f;
+	float		 TitleLineHeight = 0.0f;
+	float		 TitleLaidOutWidth = 0.0f;
+	float		 TitleScrollTime = 0.0f;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UScrollBox> TitleScroll;
 
 	/** The payload last shown, in a form that ignores key order and spacing. */
 	FString ShownPanelKey;

@@ -111,6 +111,7 @@ bool URammsInteractionPanelBase::ApplyPanelJson(const FString& PanelJson)
 		{
 			TXT_Name->SetText(FText::FormatNamed(TitleFormat, TEXT("title"), FText::FromString(Title)));
 			++TextUpdates;
+			RestartTitleLayout();
 		}
 	}
 	if (bFirst || !Message.Equals(ShownMessage, ESearchCase::CaseSensitive))
@@ -508,6 +509,7 @@ void URammsInteractionPanelBase::NativeTick(const FGeometry& MyGeometry, float I
 {
 	Super::NativeTick(MyGeometry, InDeltaTime);
 	LastTickSeconds = FPlatformTime::Seconds();
+	TickTitle(InDeltaTime);
 	// Once the area has a size (or it changes: the interface size setting, a rotation) the rows are
 	// chosen again. Only a different choice moves a button.
 	if (Buttons.Num() == 0)
@@ -538,3 +540,220 @@ void URammsInteractionPanelBase::NativeTick(const FGeometry& MyGeometry, float I
 }
 
 #undef LOCTEXT_NAMESPACE
+
+// ── The title ────────────────────────────────────────────────────
+
+void URammsInteractionPanelBase::EnsureTitleScroll()
+{
+	if (TitleScroll || !TXT_Name || !WidgetTree)
+	{
+		return;
+	}
+	UPanelWidget* Parent = TXT_Name->GetParent();
+	if (!Parent || (!Parent->IsA<UHorizontalBox>() && !Parent->IsA<UVerticalBox>()))
+	{
+		return; // a parent this cannot rebuild: the title stays as it was designed
+	}
+	// A horizontal scroll box in the title's place: the title inside it is laid out at its own width,
+	// which is what is measured, and scrolled along when it is too long. The row is rebuilt to put it
+	// there, each child with its slot as it was: a slot's content cannot be swapped at run time.
+	UScrollBox* Scroll = WidgetTree->ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("TitleScroll"));
+	Scroll->SetOrientation(Orient_Horizontal);
+	Scroll->SetScrollBarVisibility(ESlateVisibility::Collapsed);
+	Scroll->SetConsumeMouseWheel(EConsumeMouseWheel::Never);
+	Scroll->SetAllowOverscroll(false);
+	Scroll->SetAnimateWheelScrolling(false);
+	Scroll->SetVisibility(ESlateVisibility::HitTestInvisible); // it moves by itself; a press goes on to the panel
+	{
+		// No edge shadows: the default style darkens an edge with more text beyond it, a bar across
+		// the title's ends on this panel's fill.
+		FSlateBrush			 None;
+		None.DrawAs = ESlateBrushDrawType::NoDrawType;
+		FScrollBoxStyle		 Style = Scroll->GetWidgetStyle();
+		Style.SetTopShadowBrush(None).SetBottomShadowBrush(None).SetLeftShadowBrush(None).SetRightShadowBrush(None);
+		Scroll->SetWidgetStyle(Style);
+	}
+
+	struct FChild
+	{
+		UWidget*					 Widget = nullptr;
+		FSlateChildSize				 Size;
+		FMargin						 Padding;
+		TEnumAsByte<EHorizontalAlignment> HAlign = HAlign_Fill;
+		TEnumAsByte<EVerticalAlignment>	  VAlign = VAlign_Fill;
+	};
+	TArray<FChild> Children;
+	for (int32 Each = 0; Each < Parent->GetChildrenCount(); ++Each)
+	{
+		FChild& Child = Children.AddDefaulted_GetRef();
+		Child.Widget = Parent->GetChildAt(Each);
+		if (const UHorizontalBoxSlot* H = Cast<UHorizontalBoxSlot>(Child.Widget->Slot))
+		{
+			Child.Size = H->GetSize();
+			Child.Padding = H->GetPadding();
+			Child.HAlign = H->GetHorizontalAlignment();
+			Child.VAlign = H->GetVerticalAlignment();
+		}
+		else if (const UVerticalBoxSlot* V = Cast<UVerticalBoxSlot>(Child.Widget->Slot))
+		{
+			Child.Size = V->GetSize();
+			Child.Padding = V->GetPadding();
+			Child.HAlign = V->GetHorizontalAlignment();
+			Child.VAlign = V->GetVerticalAlignment();
+		}
+		else
+		{
+			return; // a parent this cannot rebuild: the title stays as it was designed
+		}
+	}
+	Parent->ClearChildren();
+	Scroll->AddChild(TXT_Name);
+	for (const FChild& Child : Children)
+	{
+		UWidget* Widget = Child.Widget == TXT_Name ? Scroll : Child.Widget;
+		if (UHorizontalBox* HBox = Cast<UHorizontalBox>(Parent))
+		{
+			UHorizontalBoxSlot* Slot_ = HBox->AddChildToHorizontalBox(Widget);
+			Slot_->SetSize(Child.Size);
+			Slot_->SetPadding(Child.Padding);
+			Slot_->SetHorizontalAlignment(Child.HAlign);
+			Slot_->SetVerticalAlignment(Child.VAlign);
+		}
+		else if (UVerticalBox* VBox = Cast<UVerticalBox>(Parent))
+		{
+			UVerticalBoxSlot* Slot_ = VBox->AddChildToVerticalBox(Widget);
+			Slot_->SetSize(Child.Size);
+			Slot_->SetPadding(Child.Padding);
+			Slot_->SetHorizontalAlignment(Child.HAlign);
+			Slot_->SetVerticalAlignment(Child.VAlign);
+		}
+	}
+	TitleScroll = Scroll;
+}
+
+void URammsInteractionPanelBase::RestartTitleLayout()
+{
+	EnsureTitleScroll();
+	if (!TitleScroll || !TXT_Name)
+	{
+		return;
+	}
+	// Unwrapped, to measure its one-line width; hidden for the frame or two that takes, so a title is
+	// never seen in a layout it then leaves.
+	TitleLayout = ETitleLayout::None;
+	TitleMeasureStep = 0;
+	TitleMeasureFrames = 0;
+	TitleScrollTime = 0.0f;
+	TXT_Name->SetAutoWrapText(false);
+	TXT_Name->SetWrapTextAt(0.0f);
+	TXT_Name->SetRenderOpacity(0.0f);
+	TitleScroll->SetScrollOffset(0.0f);
+}
+
+void URammsInteractionPanelBase::TickTitle(float DeltaTime)
+{
+	if (!TitleScroll || !TXT_Name)
+	{
+		return;
+	}
+	const float Width = static_cast<float>(TitleScroll->GetCachedGeometry().GetLocalSize().X);
+	if (Width <= 1.0f)
+	{
+		return;
+	}
+	if (TitleLayout != ETitleLayout::None && FMath::Abs(Width - TitleLaidOutWidth) > 1.0f)
+	{
+		RestartTitleLayout(); // the interface size, a rotation
+		return;
+	}
+	if (TitleLayout == ETitleLayout::None)
+	{
+		// A frame for Slate to lay the text out as it now is, then read its size.
+		if (++TitleMeasureFrames < 2)
+		{
+			return;
+		}
+		TitleMeasureFrames = 0;
+		const FVector2D Desired = TXT_Name->GetDesiredSize();
+		TitleLaidOutWidth = Width;
+		if (TitleMeasureStep == 0)
+		{
+			TitleLineWidth = static_cast<float>(Desired.X);
+			TitleLineHeight = static_cast<float>(Desired.Y);
+			if (TitleLineWidth <= Width + 0.5f)
+			{
+				TitleLayout = ETitleLayout::OneLine;
+			}
+			else if (MaxTitleLines > 1 && TitleLineWidth <= Width * MaxTitleLines)
+			{
+				// Wrapped at the box's width (the box itself gives it all the width it asks for), then
+				// checked: words wrap where they can, so two lines' worth of text can take three.
+				TXT_Name->SetWrapTextAt(Width);
+				TitleMeasureStep = 1;
+				return;
+			}
+			else
+			{
+				TitleLayout = ETitleLayout::Scrolling;
+			}
+		}
+		else
+		{
+			const bool bFits = TitleLineHeight > 0.0f && Desired.Y <= TitleLineHeight * MaxTitleLines + 0.5f * TitleLineHeight;
+			if (bFits)
+			{
+				TitleLayout = ETitleLayout::Wrapped;
+			}
+			else
+			{
+				TXT_Name->SetWrapTextAt(0.0f);
+				TitleLayout = ETitleLayout::Scrolling;
+			}
+		}
+		TitleScrollTime = 0.0f;
+		TitleScroll->SetScrollOffset(0.0f);
+		TXT_Name->SetRenderOpacity(1.0f);
+		return;
+	}
+	if (TitleLayout != ETitleLayout::Scrolling)
+	{
+		return;
+	}
+	// Rest at the start, scroll to the end, rest there, go back three times as fast; again.
+	const float Overflow = FMath::Max(TitleLineWidth - Width, 0.0f);
+	const float Speed = FMath::Max(TitleScrollSpeed, 1.0f);
+	const float Pause = FMath::Max(TitleScrollPause, 0.0f);
+	const float Forward = Overflow / Speed;
+	const float Back = Forward / 3.0f;
+	const float Cycle = Pause + Forward + Pause + Back;
+	if (Cycle <= 0.0f)
+	{
+		return;
+	}
+	TitleScrollTime = FMath::Fmod(TitleScrollTime + DeltaTime, Cycle);
+	float T = TitleScrollTime;
+	float Offset = 0.0f;
+	if (T < Pause)
+	{
+		Offset = 0.0f;
+	}
+	else if ((T -= Pause) < Forward)
+	{
+		Offset = Overflow * FMath::InterpEaseInOut(0.0f, 1.0f, T / Forward, 2.0f);
+	}
+	else if ((T -= Forward) < Pause)
+	{
+		Offset = Overflow;
+	}
+	else
+	{
+		T -= Pause;
+		Offset = Overflow * (1.0f - FMath::InterpEaseInOut(0.0f, 1.0f, FMath::Min(T / FMath::Max(Back, KINDA_SMALL_NUMBER), 1.0f), 2.0f));
+	}
+	TitleScroll->SetScrollOffset(Offset);
+}
+
+FVector2D URammsInteractionPanelBase::GetTitleScroll() const
+{
+	return TitleScroll ? FVector2D(TitleScroll->GetScrollOffset(), TitleScroll->GetScrollOffsetOfEnd()) : FVector2D::ZeroVector;
+}
