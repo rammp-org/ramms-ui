@@ -19,6 +19,9 @@
 #include "Framework/Application/SlateApplication.h"
 #include "RammsCameraZoom.h"
 #include "RammsSettingsTheme.h"
+#include "UI/RammsInteractionPanelBase.h"
+#include "UI/RammsSettingsButton.h"
+#include "UObject/UObjectIterator.h"
 
 #define LOCTEXT_NAMESPACE "RammsZoomControl"
 
@@ -35,10 +38,12 @@ namespace RammsZoomControlPrivate
 	constexpr float Thumb = 56.0f;
 	constexpr float Track = 12.0f;
 	constexpr float MinSliderLength = 140.0f;
+	/** Shorter than this there is no slider: + and - still zoom, a step at a time. */
+	constexpr float MinUsableSlider = 60.0f;
 	constexpr float EdgeMargin = 36.0f;
 	constexpr float BottomMargin = 56.0f;
 	constexpr float Gap = 18.0f;
-	/** Room kept free at the top for the HUD's top bar (its status texts and the settings gear). */
+	/** Room kept free at the top for the HUD's top bar where it cannot be measured (no settings gear in it). */
 	constexpr float TopReserve = 160.0f;
 	/** The card's height without the slider: its padding, the + and - buttons, Reset, and spacing. */
 	constexpr float CardFixed = 18.0f * 2.0f + StepButtonSize * 2.0f + 20.0f + 16.0f + 60.0f;
@@ -140,6 +145,8 @@ void URammsZoomControl::NativeOnInitialized()
 			ContainerSlot->SetPadding(FMargin(0.0f, 0.0f, EdgeMargin, BottomMargin));
 		}
 	}
+	BottomOffset = BottomMargin;
+	TopLimit = TopReserve;
 
 	// ── The slider card, over the button: + at the top (in), - at the bottom (out), Reset under it.
 	UBorder* Card = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("ZoomSliderCard"));
@@ -290,36 +297,152 @@ void URammsZoomControl::PlaceIn(UPanelWidget* Parent, UWidget* Child, const FMar
 	}
 }
 
+void URammsZoomControl::FindNeighbours()
+{
+	UWorld* World = GetWorld();
+	Panels.Reset();
+	for (TObjectIterator<URammsInteractionPanelBase> It; It; ++It)
+	{
+		if (!It->IsTemplate() && It->GetWorld() == World)
+		{
+			Panels.Add(*It);
+		}
+	}
+	TopBar = nullptr;
+	for (TObjectIterator<URammsSettingsButton> It; It; ++It)
+	{
+		if (!It->IsTemplate() && It->GetWorld() == World)
+		{
+			TopBar = *It;
+			break;
+		}
+	}
+}
+
+float URammsZoomControl::MeasureTopLimit(const FGeometry& MyGeometry) const
+{
+	// The settings gear fills the top bar's height: under it is where the bar ends.
+	if (const UWidget* Gear = TopBar.Get())
+	{
+		if (Gear->IsVisible() && Gear->GetCachedWidget().IsValid())
+		{
+			const FSlateRect Rect = Gear->GetTickSpaceGeometry().GetRenderBoundingRect();
+			const float		 BarBottom = static_cast<float>(MyGeometry.AbsoluteToLocal(Rect.GetBottomRight()).Y);
+			if (BarBottom > 0.0f && BarBottom < MyGeometry.GetLocalSize().Y * 0.5f)
+			{
+				return BarBottom + Gap;
+			}
+		}
+	}
+	return TopReserve;
+}
+
+void URammsZoomControl::PlaceClearOfPanels(const FGeometry& MyGeometry)
+{
+	const FVector2D Size = MyGeometry.GetLocalSize();
+	float			Bottom = BottomMargin;
+	// Where the button is when nothing is in its way.
+	const float ButtonLeft = static_cast<float>(Size.X) - EdgeMargin - ButtonSize;
+	const float ButtonRight = static_cast<float>(Size.X) - EdgeMargin;
+	const float ButtonTop = static_cast<float>(Size.Y) - BottomMargin - ButtonSize;
+	const float ButtonBottom = static_cast<float>(Size.Y) - BottomMargin;
+	for (const TWeakObjectPtr<URammsInteractionPanelBase>& Weak : Panels)
+	{
+		const URammsInteractionPanelBase* Panel = Weak.Get();
+		if (!Panel || !Panel->IsShowing())
+		{
+			continue;
+		}
+		// Where it is drawn, its entrance animation included.
+		const FSlateRect Rect = Panel->GetTickSpaceGeometry().GetRenderBoundingRect();
+		const FVector2D	 TopLeft = MyGeometry.AbsoluteToLocal(Rect.GetTopLeft());
+		const FVector2D	 BottomRight = MyGeometry.AbsoluteToLocal(Rect.GetBottomRight());
+		if (TopLeft.X >= ButtonRight || BottomRight.X <= ButtonLeft || TopLeft.Y >= ButtonBottom || BottomRight.Y <= ButtonTop)
+		{
+			continue; // not where the button would be
+		}
+		// Above the panel, and no higher than under the top bar: a panel taller than that is covered at
+		// its top edge, which is its title, and not at its buttons.
+		const float Above = static_cast<float>(Size.Y - TopLeft.Y) + Gap;
+		Bottom = FMath::Max(Bottom, FMath::Min(Above, static_cast<float>(Size.Y) - TopLimit - ButtonSize));
+	}
+	// Moved there by Relayout, which runs when it changes.
+	BottomOffset = Bottom;
+}
+
 void URammsZoomControl::Relayout(float Height)
 {
 	LaidOutHeight = Height;
+	LaidOutBottom = BottomOffset;
+	LaidOutTop = TopLimit;
 	// Over the button while that leaves a usable slider, else beside it, which gives the slider the
-	// button's height and gap back.
-	const float Free = Height - BottomMargin - TopReserve - CardFixed;
+	// button's height and gap back. Between the button's bottom (risen above the engine panel, if it
+	// is up) and the top bar.
+	const float Room = Height - BottomOffset - TopLimit;
+	float		Free = Room - CardFixed;
 	const float OverLength = Free - ButtonSize - Gap;
 	const bool	bWantSide = OverLength < MinSliderLength * 2.0f && Free > OverLength;
+	// Beside the button, with no room above it for a usable slider (the button risen above a panel
+	// in landscape), the card reaches down past the button instead: over the engine panel, which it
+	// leaves again when it closes (it opens only when asked for, and closes with a tap anywhere else).
+	CardDrop = 0.0f;
+	if (bWantSide && Free < MinSliderLength)
+	{
+		CardDrop = FMath::Clamp(MinSliderLength - Free, 0.0f, FMath::Max(BottomOffset - Gap, 0.0f));
+		Free += CardDrop;
+	}
+	// As long as there is room for and no longer, so the card never reaches over the top bar or off
+	// the screen; with no room for a usable slider, none: + and - still zoom.
+	const float Length = FMath::Min(bWantSide ? Free : OverLength, SliderLength);
+	ShownSliderLength = Length >= MinUsableSlider ? Length : 0.0f;
 	if (SliderBox)
 	{
-		SliderBox->SetHeightOverride(FMath::Clamp(bWantSide ? Free : OverLength, MinSliderLength, SliderLength));
+		SliderBox->SetHeightOverride(FMath::Max(ShownSliderLength, 1.0f));
+		SliderBox->SetVisibility(ShownSliderLength > 0.0f ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 	}
-	if (bWantSide == bSide && SliderCard && SliderCard->GetParent())
+	// Not even room for + and - and Reset (a short screen at a large interface size): the card is
+	// drawn smaller, from its bottom, to stay under the top bar.
+	if (SliderCard)
 	{
-		return;
+		const float CardRoom = bWantSide ? Room + CardDrop : Room - ButtonSize - Gap;
+		const float CardHeight = CardFixed + ShownSliderLength;
+		const float Scale = CardRoom < CardHeight ? FMath::Max(CardRoom, 1.0f) / CardHeight : 1.0f;
+		SliderCard->SetRenderTransformPivot(FVector2D(0.5f, 1.0f));
+		SliderCard->SetRenderScale(FVector2D(Scale, Scale));
 	}
-	bSide = bWantSide;
-	if (bSide)
+
+	if (bWantSide != bSide || !SliderCard || !SliderCard->GetParent())
 	{
-		PlaceIn(Row, SliderCard, FMargin(0.0f, 0.0f, Gap, 0.0f));
-		PlaceIn(Row, Button, FMargin(0.0f));
+		bSide = bWantSide;
+		if (bSide)
+		{
+			PlaceIn(Row, SliderCard, FMargin(0.0f, 0.0f, Gap, 0.0f));
+			PlaceIn(Row, Button, FMargin(0.0f));
+		}
+		else
+		{
+			PlaceIn(Column, SliderCard, FMargin(0.0f, 0.0f, 0.0f, Gap));
+			PlaceIn(Column, Button, FMargin(0.0f));
+		}
+		const ESlateVisibility Shown = bButtonShown ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed;
+		Column->SetVisibility(bSide ? ESlateVisibility::Collapsed : Shown);
+		Row->SetVisibility(bSide ? Shown : ESlateVisibility::Collapsed);
 	}
-	else
+
+	// The button as high as PlaceClearOfPanels put it; in the row, the card's bottom CardDrop below the
+	// button's.
+	if (UOverlaySlot* ColumnSlot = Column ? Cast<UOverlaySlot>(Column->Slot) : nullptr)
 	{
-		PlaceIn(Column, SliderCard, FMargin(0.0f, 0.0f, 0.0f, Gap));
-		PlaceIn(Column, Button, FMargin(0.0f));
+		ColumnSlot->SetPadding(FMargin(0.0f, 0.0f, EdgeMargin, BottomOffset));
 	}
-	const ESlateVisibility Shown = bButtonShown ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed;
-	Column->SetVisibility(bSide ? ESlateVisibility::Collapsed : Shown);
-	Row->SetVisibility(bSide ? Shown : ESlateVisibility::Collapsed);
+	if (UOverlaySlot* RowSlot = Row ? Cast<UOverlaySlot>(Row->Slot) : nullptr)
+	{
+		RowSlot->SetPadding(FMargin(0.0f, 0.0f, EdgeMargin, BottomOffset - CardDrop));
+	}
+	if (UHorizontalBoxSlot* ButtonSlot = bSide && Button ? Cast<UHorizontalBoxSlot>(Button->Slot) : nullptr)
+	{
+		ButtonSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, CardDrop));
+	}
 }
 
 UButton* URammsZoomControl::MakeRoundButton(FName Name, float Size, UWidget* Content)
@@ -401,8 +524,20 @@ void URammsZoomControl::NativeTick(const FGeometry& MyGeometry, float InDeltaTim
 {
 	Super::NativeTick(MyGeometry, InDeltaTime);
 
+	// The panels and the top bar come and go with the HUD: looked for again every second.
+	FindAgainIn -= InDeltaTime;
+	if (FindAgainIn <= 0.0f)
+	{
+		FindNeighbours();
+		FindAgainIn = 1.0f;
+	}
+	TopLimit = MeasureTopLimit(MyGeometry);
+	PlaceClearOfPanels(MyGeometry);
+
 	const float Height = static_cast<float>(MyGeometry.GetLocalSize().Y);
-	if (Height > 0.0f && !FMath::IsNearlyEqual(Height, LaidOutHeight, 1.0f))
+	if (Height > 0.0f
+		&& (!FMath::IsNearlyEqual(Height, LaidOutHeight, 1.0f) || !FMath::IsNearlyEqual(BottomOffset, LaidOutBottom, 0.5f)
+			|| !FMath::IsNearlyEqual(TopLimit, LaidOutTop, 1.0f)))
 	{
 		Relayout(Height);
 	}
