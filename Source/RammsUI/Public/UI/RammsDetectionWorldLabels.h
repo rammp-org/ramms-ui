@@ -24,7 +24,10 @@
 //
 // Separate from URammsWorldTapLayer on purpose. That one routes presses to anything implementing
 // IRammsWorldTappable and knows nothing about detections; this one knows only about detections and
-// takes no input at all. One full-screen widget doing both would be a worse name for either.
+// takes no input itself. One full-screen widget doing both would be a worse name for either.
+//
+// A label is a way to select its object, as its box is: the tap layer asks FindLabelMarkerAt, before
+// it traces the scene, whether a press landed on a label drawn here, and taps that label's marker.
 //
 // Put it in the HUD above the tap layer and below the panels: it is SelfHitTestInvisible, so it
 // never takes a press meant for the layer beneath it, and a panel that overlaps it still wins.
@@ -35,6 +38,8 @@
 #include "UI/RammsBaseWidget.h"
 #include "UI/RammsUIStyle.h"
 #include "RammsDetectionWorldLabels.generated.h"
+
+class ARammsDetectionWorldMarker;
 
 UCLASS(meta = (DisplayName = "Ramms Detection World Labels"))
 class RAMMSUI_API URammsDetectionWorldLabels : public URammsBaseWidget
@@ -92,6 +97,17 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Detection", meta = (ClampMin = "0.0"))
 	float MaxLabelDistance = 0.0f;
 
+	/** Room around a label that still counts as a press on it (Slate units), for a finger. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Detection", meta = (ClampMin = "0.0"))
+	float LabelTapPadding = 8.0f;
+
+	/**
+	 * The marker whose label was drawn at this absolute (window) position in the last paint, the
+	 * nearest one where labels overlap (the one drawn on top); null for none, or when the labels are
+	 * not on screen. URammsWorldTapLayer taps it, so a label selects its object as its box does.
+	 */
+	ARammsDetectionWorldMarker* FindLabelMarkerAt(FVector2D AbsolutePosition) const;
+
 protected:
 	virtual void				NativeConstruct() override;
 	virtual TSharedRef<SWidget> RebuildWidget() override;
@@ -109,4 +125,13 @@ private:
 
 	/** Rounded to a capsule by the brush itself, so the radius follows the text's height. */
 	FSlateBrush PlateBrush;
+
+	/** The labels the last paint drew, in absolute space and in paint order (the nearest last), and when. */
+	struct FDrawnLabel
+	{
+		FSlateRect								 Rect;
+		TWeakObjectPtr<ARammsDetectionWorldMarker> Marker;
+	};
+	mutable TArray<FDrawnLabel> DrawnLabels;
+	mutable double				LastPaintSeconds = -1.0;
 };

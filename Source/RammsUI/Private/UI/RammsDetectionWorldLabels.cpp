@@ -24,6 +24,7 @@ namespace RammsDetectionWorldLabels
 		FVector2D	 TextSize = FVector2D::ZeroVector;
 		FLinearColor PlateColour = FLinearColor::White;
 		double		 DistanceSquared = 0.0;
+		TWeakObjectPtr<ARammsDetectionWorldMarker> Marker;
 	};
 } // namespace RammsDetectionWorldLabels
 
@@ -98,6 +99,8 @@ int32 URammsDetectionWorldLabels::NativePaint(const FPaintArgs& Args, const FGeo
 {
 	const int32 Result = Super::NativePaint(
 		Args, AllottedGeometry, MyCullingRect, OutDrawElements, LayerId, InWidgetStyle, bParentEnabled);
+	DrawnLabels.Reset();
+	LastPaintSeconds = FPlatformTime::Seconds();
 
 	UWorld*			   World = GetWorld();
 	APlayerController* Controller = GetOwningPlayer();
@@ -209,6 +212,7 @@ int32 URammsDetectionWorldLabels::NativePaint(const FPaintArgs& Args, const FGeo
 		Label.TextSize = TextSize;
 		Label.PlateColour = PlateColour;
 		Label.DistanceSquared = DistanceSquared;
+		Label.Marker = const_cast<ARammsDetectionWorldMarker*>(Marker);
 	}
 
 	// Furthest first, so the nearest label is drawn last and lands on top of the ones behind it.
@@ -235,7 +239,36 @@ int32 URammsDetectionWorldLabels::NativePaint(const FPaintArgs& Args, const FGeo
 		// A pair of layers each, so a nearer pill covers the text of the one behind it rather
 		// than interleaving with it.
 		Layer += 2;
+
+		// Where it landed, for FindLabelMarkerAt: a little larger, for a finger.
+		const FVector2D Pad(LabelTapPadding, LabelTapPadding);
+		FDrawnLabel&	Drawn = DrawnLabels.AddDefaulted_GetRef();
+		Drawn.Rect = FSlateRect::FromPointAndExtent(AllottedGeometry.LocalToAbsolute(Label.PlatePosition - Pad),
+			AllottedGeometry.LocalToAbsolute(Label.PlatePosition + Label.PlateSize + Pad) - AllottedGeometry.LocalToAbsolute(Label.PlatePosition - Pad));
+		Drawn.Marker = Label.Marker;
 	}
 
 	return FMath::Max(Result, Layer);
+}
+
+ARammsDetectionWorldMarker* URammsDetectionWorldLabels::FindLabelMarkerAt(FVector2D AbsolutePosition) const
+{
+	// Only what is on screen now: a paint more than a moment old is from before the layer was hidden
+	// or the labels were turned off, and its labels are no longer there to press.
+	if (!bShowLabels || !IsVisible() || LastPaintSeconds < 0.0 || FPlatformTime::Seconds() - LastPaintSeconds > 0.25)
+	{
+		return nullptr;
+	}
+	// The nearest label is drawn last, on top: the one a finger on an overlap is on.
+	for (int32 Index = DrawnLabels.Num() - 1; Index >= 0; --Index)
+	{
+		if (DrawnLabels[Index].Rect.ContainsPoint(AbsolutePosition))
+		{
+			if (ARammsDetectionWorldMarker* Marker = DrawnLabels[Index].Marker.Get())
+			{
+				return Marker;
+			}
+		}
+	}
+	return nullptr;
 }

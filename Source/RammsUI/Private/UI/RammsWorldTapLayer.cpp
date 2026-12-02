@@ -23,6 +23,9 @@
 #include "UI/RammsBoundingBoxOverlay.h"
 #include "UI/RammsCameraWidget.h"
 #include "UI/RammsDetectionPOILayer.h"
+#include "UI/RammsDetectionWorldLabels.h"
+#include "RammsDetectionWorldMarkers.h"
+#include "UObject/UObjectIterator.h"
 #include "UI/RammsSceneCameraView.h"
 #include "Widgets/SViewport.h"
 
@@ -563,11 +566,39 @@ bool URammsWorldTapLayer::TapAtScreenPosition(FVector2D ScreenPosition)
 	return true;
 }
 
+bool URammsWorldTapLayer::TapLabelAt(FVector2D AbsolutePosition)
+{
+	if (!bTapsEnabled)
+	{
+		return false;
+	}
+	// A 3D box's label (URammsDetectionWorldLabels, drawn over this layer but taking no press) selects
+	// its object as the box does: before the trace, which would go past the label to whatever is behind.
+	const UWorld* World = GetWorld();
+	for (TObjectIterator<URammsDetectionWorldLabels> It; It; ++It)
+	{
+		if (It->IsTemplate() || It->GetWorld() != World)
+		{
+			continue;
+		}
+		if (ARammsDetectionWorldMarker* Marker = It->FindLabelMarkerAt(AbsolutePosition))
+		{
+			IRammsWorldTappable::Execute_OnRammsWorldTapped(Marker, FHitResult());
+			return true;
+		}
+	}
+	return false;
+}
+
 FReply URammsWorldTapLayer::NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
 {
 	// Only the primary button taps. A right-click belongs to whatever is behind this layer.
 	if (InMouseEvent.GetEffectingButton() == EKeys::LeftMouseButton)
 	{
+		if (TapLabelAt(InMouseEvent.GetScreenSpacePosition()))
+		{
+			return FReply::Handled();
+		}
 		FVector2D ScreenPosition = FVector2D::ZeroVector;
 		if (ScreenPositionFromPointer(InMouseEvent, ScreenPosition) && TapAtScreenPosition(ScreenPosition))
 		{
@@ -600,6 +631,10 @@ FReply URammsWorldTapLayer::NativeOnMouseButtonDown(const FGeometry& InGeometry,
 
 FReply URammsWorldTapLayer::NativeOnTouchStarted(const FGeometry& InGeometry, const FPointerEvent& InTouchEvent)
 {
+	if (TapLabelAt(InTouchEvent.GetScreenSpacePosition()))
+	{
+		return FReply::Handled();
+	}
 	FVector2D ScreenPosition = FVector2D::ZeroVector;
 	if (ScreenPositionFromPointer(InTouchEvent, ScreenPosition) && TapAtScreenPosition(ScreenPosition))
 	{
