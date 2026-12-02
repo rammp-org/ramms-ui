@@ -483,6 +483,13 @@ void URammsSettingsSubsystem::SetDoubleTapDragZoom(bool bEnable)
 	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, bDoubleTapDragZoom));
 }
 
+void URammsSettingsSubsystem::SetTapOffToDeselect(bool bEnable)
+{
+	// Nothing to push: URammsWorldTapLayer reads it as each tap lands.
+	URammsUserSettings::Get()->bTapOffToDeselect = bEnable;
+	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, bTapOffToDeselect));
+}
+
 void URammsSettingsSubsystem::ResetToDefaults()
 {
 	URammsUserSettings::Get()->ResetToDefaults();
@@ -835,4 +842,5 @@ void URammsSettingsSubsystem::MirrorToPropertyStore()
 	UI->SetPropertyAsFloat(TEXT("Settings.PGMMaxDepthCM"), Settings->PGMMaxDepthCM);
 	UI->SetPropertyAsBool(TEXT("Settings.ShowZoomButton"), Settings->bShowZoomButton);
 	UI->SetPropertyAsBool(TEXT("Settings.DoubleTapDragZoom"), Settings->bDoubleTapDragZoom);
+	UI->SetPropertyAsBool(TEXT("Settings.TapOffToDeselect"), Settings->bTapOffToDeselect);
 }

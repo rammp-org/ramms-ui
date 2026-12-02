@@ -32,6 +32,7 @@ void URammsUserSettings::ResetToDefaults()
 	InterfaceScale = 1.0f;
 	bShowZoomButton = true;
 	bDoubleTapDragZoom = true;
+	bTapOffToDeselect = true;
 }
 
 const TArray<float>& URammsUserSettings::GetHoldSteps()

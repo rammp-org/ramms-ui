@@ -106,6 +106,9 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
 	void SetDoubleTapDragZoom(bool bEnable);
 
+	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
+	void SetTapOffToDeselect(bool bEnable);
+
 	/** Every setting back to its default, saved and applied. */
 	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
 	void ResetToDefaults();

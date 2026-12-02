@@ -352,6 +352,20 @@ void URammsSettingsPanel::BuildContent(UVerticalBox* Sections)
 			LOCTEXT("LabelsDesc", "Show each object's name above its box."), LabelsControl, false);
 	}
 
+	// ── Selection
+	{
+		UVerticalBox* Section = AddSection(Sections, LOCTEXT("SelectionSection", "Selection"));
+		TapOffControl = WidgetTree->ConstructWidget<URammsSettingsSwitch>(URammsSettingsSwitch::StaticClass());
+		TapOffControl->OnChanged.AddWeakLambda(this, [this](bool bOn) {
+			if (URammsSettingsSubsystem* Settings = URammsSettingsSubsystem::Get(this))
+			{
+				Settings->SetTapOffToDeselect(bOn);
+			}
+		});
+		AddRow(Section, LOCTEXT("TapOffTitle", "Tap off to deselect"),
+			LOCTEXT("TapOffDesc", "Tapping the 3D view or a camera image, away from any object or button, deselects the selected object."), TapOffControl, false);
+	}
+
 	// ── Zoom: for anyone who cannot pinch
 	{
 		UVerticalBox* Section = AddSection(Sections, LOCTEXT("ZoomSection", "Zoom"));
@@ -821,6 +835,10 @@ void URammsSettingsPanel::SyncFromSettings(bool bInstant)
 	if (ZoomGestureControl)
 	{
 		ZoomGestureControl->SetIsOn(Settings->bDoubleTapDragZoom, bInstant);
+	}
+	if (TapOffControl)
+	{
+		TapOffControl->SetIsOn(Settings->bTapOffToDeselect, bInstant);
 	}
 }
 

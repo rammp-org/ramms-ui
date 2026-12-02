@@ -23,6 +23,20 @@ void URammsDetectionMarker::SetDetection(const FRammsBoundingBox& InDetection)
 {
 	Detection = InDetection;
 	OnDetectionSet(Detection);
+	ApplySelectionStyle();
+}
+
+void URammsDetectionMarker::ApplySelectionStyle_Implementation()
+{
+	SelectionTint.Apply(this, bShowSelection && bSelected, SelectedColour, SelectedTextColour);
+	// Through Color And Opacity, which multiplies with the Render Opacity a marker may set itself.
+	const float	 Alpha = bShowSelection && bOtherSelected ? FMath::Clamp(UnselectedOpacity, 0.0f, 1.0f) : 1.0f;
+	FLinearColor Colour = GetColorAndOpacity();
+	if (!FMath::IsNearlyEqual(Colour.A, Alpha))
+	{
+		Colour.A = Alpha;
+		SetColorAndOpacity(Colour);
+	}
 }
 
 void URammsDetectionMarker::SetOverlay(URammsBoundingBoxOverlay* InOverlay)

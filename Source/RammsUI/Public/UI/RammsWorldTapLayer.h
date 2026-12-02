@@ -28,6 +28,15 @@
 // empty space still closes the engine panel and the portal. A drag only orbits. Every UMG control
 // above this layer still takes its own presses first.
 //
+// TAP OFF TO DESELECT. A tap that lands on nothing that takes it sends an object_tapped event with
+// an empty instance_id, which the orchestrator takes as "deselect": a tap on the scene that reaches
+// nothing tappable (with the background click above), and a tap on a camera image -- the scene
+// camera, the portal's overlay camera -- away from its markers and buttons, which the watcher
+// sees for itself (see IsTapOffSurfaceAt). A tap on the engine panel's text or the top bar is not
+// one, though it may reach the background button too. On while the operator's setting (URammsUserSettings::bTapOffToDeselect,
+// "Tap off to deselect") and bTapOffToDeselect are. A tap on a 3D box, a marker, a POI or a button
+// is theirs and sends nothing of the kind; nor does the first tap of a double-tap drag zoom.
+//
 // DOUBLE-TAP AND DRAG ZOOMS, for anyone who cannot pinch. A tap on the scene, then a press near
 // it within DoubleTapSeconds, starts a zoom instead of an orbit: that second press is not handed
 // to the scene, and the layer keeps the pointer; sliding down zooms in and up zooms out, as in map
@@ -90,6 +99,14 @@ public:
 	/** ... ends within this many seconds is a tap, and clicks the HUD's background button. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Interaction", meta = (ClampMin = "0"))
 	float BackgroundTapSeconds = 0.5f;
+
+	/** A tap off (see the file comment) sends a deselect, with the operator's setting on too. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Interaction")
+	bool bTapOffToDeselect = true;
+
+	/** For tests: how many deselects taps off have sent. */
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Interaction")
+	int32 GetTapOffsPosted() const { return TapOffsPosted; }
 
 	/** Double-tap and drag on the scene zooms the camera (with the operator's setting on too). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Interaction|Zoom")
@@ -175,8 +192,38 @@ private:
 	void TrackBackgroundPress(const FPointerEvent& PointerEvent);
 	void EndBackgroundPress(const FPointerEvent& PointerEvent);
 
-	/** Click the HUD's background button, as a tap on the scene does. */
-	void ClickBackground();
+	/** Click the HUD's background button, as a tap on the scene does, and with bTapOff send a deselect. */
+	void ClickBackground(bool bTapOff);
+
+	/** A touch or the left mouse button: the presses that tap. */
+	static bool IsTapPointer(const FPointerEvent& PointerEvent);
+
+	/** Follow this press as one that is a tap off if it ends as a tap. */
+	void ArmSurfacePress(const FPointerEvent& PointerEvent);
+
+	/** Send the deselect a tap off means, if the settings allow it. */
+	void PostTapOff();
+
+	// The watcher's calls for a press on a camera image: one that ends as a tap is a tap off.
+	void BeginSurfacePress(const FPointerEvent& PointerEvent);
+	void TrackSurfacePress(const FPointerEvent& PointerEvent);
+	void EndSurfacePress(const FPointerEvent& PointerEvent);
+
+	/**
+	 * Whether a press here, in this layer's HUD, lands on a camera image (the scene camera, the
+	 * portal's overlay camera) and on nothing on it that takes presses: not a marker, a button, the
+	 * engine panel or the top bar, and not this layer (the scene, which a tap reaches through it).
+	 */
+	bool IsTapOffSurfaceAt(FVector2D ScreenPosition) const;
+
+	int32 TapOffsPosted = 0;
+
+	/** The press on a camera image that could still be a tap off: its pointer, start, time and travel. */
+	int32	  SurfacePointer = INDEX_NONE;
+	bool	  bSurfaceTouch = false;
+	FVector2D SurfaceStart = FVector2D::ZeroVector;
+	double	  SurfaceTime = 0.0;
+	float	  SurfaceTravel = 0.0f;
 
 	/** Whether double-tap-and-drag zoom is on and has a camera to zoom. */
 	bool IsZoomGestureOn() const;

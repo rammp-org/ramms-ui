@@ -107,6 +107,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
 	URammsSettingsSwitch* GetZoomGestureControl() const { return ZoomGestureControl; }
 
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
+	URammsSettingsSwitch* GetTapOffControl() const { return TapOffControl; }
+
 	/** Whether Reset and Quit are stacked (the card too narrow for them side by side). */
 	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
 	bool AreActionsStacked() const { return bActionsStacked; }
@@ -225,6 +228,9 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<URammsSettingsSwitch> ZoomGestureControl;
+
+	UPROPERTY(Transient)
+	TObjectPtr<URammsSettingsSwitch> TapOffControl;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> AddressText;
