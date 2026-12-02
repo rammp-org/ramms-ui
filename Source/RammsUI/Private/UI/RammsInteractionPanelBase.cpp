@@ -2,6 +2,7 @@
 
 #include "UI/RammsInteractionPanelBase.h"
 
+#include "Algo/Compare.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/HorizontalBox.h"
 #include "Components/HorizontalBoxSlot.h"
@@ -89,7 +90,9 @@ bool URammsInteractionPanelBase::ApplyPanelJson(const FString& PanelJson)
 		return false;
 	}
 	const FString PanelKey = KeyOf(MakeShared<FJsonValueObject>(Root));
-	if (bShowingPanel && PanelKey == ShownPanelKey)
+	// Case-sensitive throughout: FString's == ignores case, and "OK" and "ok" are different labels
+	// (or button ids) that must not be taken for the panel, text or button already up.
+	if (bShowingPanel && PanelKey.Equals(ShownPanelKey, ESearchCase::CaseSensitive))
 	{
 		return false; // the panel that is up, sent again
 	}
@@ -101,7 +104,7 @@ bool URammsInteractionPanelBase::ApplyPanelJson(const FString& PanelJson)
 	FString Title, Message;
 	Root->TryGetStringField(TEXT("title"), Title);
 	Root->TryGetStringField(TEXT("message"), Message);
-	if (bFirst || Title != ShownTitle)
+	if (bFirst || !Title.Equals(ShownTitle, ESearchCase::CaseSensitive))
 	{
 		ShownTitle = Title;
 		if (TXT_Name)
@@ -110,7 +113,7 @@ bool URammsInteractionPanelBase::ApplyPanelJson(const FString& PanelJson)
 			++TextUpdates;
 		}
 	}
-	if (bFirst || Message != ShownMessage)
+	if (bFirst || !Message.Equals(ShownMessage, ESearchCase::CaseSensitive))
 	{
 		ShownMessage = Message;
 		if (TXT_Message)
@@ -162,7 +165,9 @@ bool URammsInteractionPanelBase::ApplyPanelJson(const FString& PanelJson)
 			}
 		}
 	}
-	if (bFirst || NewKeys != ButtonKeys)
+	const bool bSameKeys = NewKeys.Num() == ButtonKeys.Num()
+		&& Algo::Compare(NewKeys, ButtonKeys, [](const FString& A, const FString& B) { return A.Equals(B, ESearchCase::CaseSensitive); });
+	if (bFirst || !bSameKeys)
 	{
 		TArray<TObjectPtr<UUserWidget>> Old = MoveTemp(Buttons);
 		TArray<FString>					OldKeys = MoveTemp(ButtonKeys);
@@ -174,7 +179,9 @@ bool URammsInteractionPanelBase::ApplyPanelJson(const FString& PanelJson)
 		{
 			UUserWidget* Button = nullptr;
 			float		 Width = 0.0f;
-			const int32	 Reuse = OldKeys.IndexOfByKey(NewKeys[Index]);
+			const int32	 Reuse = OldKeys.IndexOfByPredicate([&Key = NewKeys[Index]](const FString& OldKey) {
+				 return OldKey.Equals(Key, ESearchCase::CaseSensitive);
+			 });
 			if (Reuse != INDEX_NONE)
 			{
 				Button = Old[Reuse];
@@ -387,12 +394,24 @@ void URammsInteractionPanelBase::LayoutButtons(bool bForce)
 	}
 	LabelScale = -1.0f; // new buttons may be among them: set every one
 	ApplyLabelScale(Width);
-	bool bAllMeasured = true;
-	for (const float LabelWidth : LabelWidths)
+	// A button whose label has not been measured yet is hidden (still laid out, so it gets measured)
+	// until the rows are chosen again with its width; every other button stays as it is, under the
+	// finger or the mouse included.
+	ButtonRows->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+	for (int32 Index = 0; Index < Buttons.Num(); ++Index)
 	{
-		bAllMeasured &= LabelWidth > 0.0f;
+		UUserWidget* Button = Buttons[Index];
+		if (!Button)
+		{
+			continue;
+		}
+		const ESlateVisibility Shown = CastChecked<UUserWidget>(Button->GetClass()->GetDefaultObject())->GetVisibility();
+		const ESlateVisibility Wanted = LabelWidths[Index] > 0.0f ? Shown : ESlateVisibility::Hidden;
+		if (Button->GetVisibility() != Wanted)
+		{
+			Button->SetVisibility(Wanted);
+		}
 	}
-	ButtonRows->SetVisibility(bAllMeasured ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Hidden);
 }
 
 void URammsInteractionPanelBase::ApplyLabelScale(float Width)
@@ -413,7 +432,9 @@ void URammsInteractionPanelBase::ApplyLabelScale(float Width)
 		}
 		First += Size;
 	}
-	Scale = FMath::Clamp(Scale, 0.1f, 1.0f);
+	// No floor beyond keeping it positive: a scale raised above the fitting one would draw the label
+	// wider than its button, and the scale box (UserSpecified) no longer shrinks it to fit.
+	Scale = FMath::Clamp(Scale, 0.01f, 1.0f);
 	if (FMath::IsNearlyEqual(Scale, LabelScale, 0.005f))
 	{
 		return;

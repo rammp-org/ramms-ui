@@ -190,8 +190,9 @@ private:
 
 	/**
 	 * The buttons, in order, with the JSON (in key form) each was made from and its label's own width --
-	 * 0 until Slate has sized the label once, which is the frame after the button is added: the rows are
-	 * hidden until every label has its width, so that no button is seen in a row it then leaves.
+	 * 0 until Slate has sized the label once, which is the frame after the button is added: a new button
+	 * is hidden until its label has its width and the rows are chosen again, so that it is not seen in a
+	 * row it then leaves. The buttons already up stay visible meanwhile.
 	 */
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UUserWidget>> Buttons;
