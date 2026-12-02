@@ -5,8 +5,16 @@
 // bottom out), with a + and a - button at its ends for a step at a time and Reset under them for
 // the camera's starting zoom.
 //
-// The slider is as long as the screen leaves room for under the top bar. On a short screen
-// (landscape at a large interface size) the card goes beside the button instead of over it.
+// The slider is as long as the screen leaves room for under the top bar (measured: the bottom of the
+// bar the settings gear is in) and no longer; with no room for a usable one, the card has only its
+// + and - buttons and Reset. On a short screen (landscape at a large interface size) the card goes
+// beside the button instead of over it.
+//
+// While the engine panel (RAMMS_Panel, URammsInteractionPanelBase) is on screen where the button
+// would be, the button rises above the panel, following it as it slides in and out (no higher than
+// under the top bar, so a panel taller than that is covered at its title, not its buttons). Where
+// that leaves room above for the button and not for the card (landscape at a large interface size),
+// the open card reaches down beside the button, over the panel, until it is closed.
 //
 // While the slider is open, a press anywhere but on its card or the button closes it (and goes on
 // to whatever it landed on, so a drag on the scene still orbits and a HUD button still works).
@@ -52,6 +60,22 @@ public:
 	/** For tests: move the slider as a drag would, zooming the camera. */
 	UFUNCTION(BlueprintCallable, Category = "RAMMS|Zoom")
 	void SimulateSliderValue(float Value);
+
+	/** For tests: the button's distance from the bottom of the screen now (Slate units); more while it is above the engine panel. */
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Zoom")
+	float GetBottomOffset() const { return BottomOffset; }
+
+	/** For tests: the slider's length now; 0 when there is no room for it and the card has only + / - and Reset. */
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Zoom")
+	float GetSliderLength() const { return ShownSliderLength; }
+
+	/** For tests: how far below the button's bottom the card reaches (over the panel, when there is no room above). */
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Zoom")
+	float GetCardDrop() const { return CardDrop; }
+
+	/** For tests: how far down the screen the card may reach up to (under the top bar). */
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Zoom")
+	float GetTopLimit() const { return TopLimit; }
 
 	/** How far the + and - buttons zoom, of the whole range. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Zoom", meta = (ClampMin = "0.01", ClampMax = "0.5"))
@@ -104,6 +128,12 @@ private:
 	void	 UpdateButtonLook();
 	/** Fit the card and slider to a root this tall (Slate units): over the button, or beside it. */
 	void	 Relayout(float Height);
+	/** Look for the engine panels to keep clear of and the top bar to stay under (they can come and go). */
+	void	 FindNeighbours();
+	/** How high the button goes now: above the engine panel while that is where the button would be. */
+	void	 PlaceClearOfPanels(const FGeometry& MyGeometry);
+	/** How far down the card may reach up to: under the top bar. */
+	float	 MeasureTopLimit(const FGeometry& MyGeometry) const;
 	/** Put Child in the column or the row as the last item, aligned to the bottom right. */
 	void	 PlaceIn(class UPanelWidget* Parent, UWidget* Child, const FMargin& ChildPadding);
 
@@ -126,8 +156,22 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<USlider> Slider;
 
-	/** The root height last laid out for, and whether the card is beside the button. */
+	/** The engine panels (RAMMS_Panel) to keep clear of, and the top bar's settings gear. */
+	TArray<TWeakObjectPtr<class URammsInteractionPanelBase>> Panels;
+	TWeakObjectPtr<UWidget>									TopBar;
+	float													FindAgainIn = 0.0f;
+
+	/** The button's distance from the bottom, the top limit and the slider's length now. */
+	float BottomOffset = 0.0f;
+	float TopLimit = 0.0f;
+	float ShownSliderLength = 0.0f;
+
+	/** The root height (and bottom offset and top limit) last laid out for, and whether the card is beside the button. */
 	float LaidOutHeight = 0.0f;
+	float LaidOutBottom = -1.0f;
+	/** How far below the button's bottom the card reaches, beside it, when there is no room above. */
+	float CardDrop = 0.0f;
+	float LaidOutTop = -1.0f;
 	bool  bSide = false;
 
 	/** Sees every press in Slate, before any widget, and consumes none. */
