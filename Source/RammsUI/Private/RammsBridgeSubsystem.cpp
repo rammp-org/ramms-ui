@@ -89,6 +89,35 @@ float URammsBridgeSubsystem::PanelProgressFraction(float Pct)
 	return FMath::Clamp(Fraction, 0.0f, 1.0f);
 }
 
+FText URammsBridgeSubsystem::MakeButtonDisplayText(const FString& Label)
+{
+	FString Out;
+	Out.Reserve(Label.Len());
+	bool bStartOfWord = true;
+	for (const TCHAR Char : Label)
+	{
+		if (Char == TEXT('_') || FChar::IsWhitespace(Char))
+		{
+			bStartOfWord = true;
+			continue;
+		}
+		if (bStartOfWord)
+		{
+			if (!Out.IsEmpty())
+			{
+				Out.AppendChar(TEXT(' '));
+			}
+			Out.AppendChar(FChar::ToUpper(Char));
+			bStartOfWord = false;
+		}
+		else
+		{
+			Out.AppendChar(Char);
+		}
+	}
+	return FText::FromString(Out);
+}
+
 namespace RammsPanelIdentity
 {
 	/** The fields a running action changes are excluded; what is left is the panel's identity. */

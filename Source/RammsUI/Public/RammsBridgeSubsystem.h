@@ -158,6 +158,18 @@ public:
 	static float PanelProgressFraction(float Pct);
 
 	/**
+	 * A panel button's label as text a person reads: underscores become spaces and each word starts
+	 * with a capital, so "open_camera_feed" shows as "Open Camera Feed". Only the first letter of a
+	 * word is changed, so "OK" or "PIE" stay as sent. Runs of underscores or spaces collapse to one
+	 * space, and leading or trailing ones are dropped.
+	 *
+	 * For DISPLAY ONLY. The press still has to report the button's button_id, untouched, through
+	 * PostButtonPress; this never feeds the outbound path.
+	 */
+	UFUNCTION(BlueprintPure, Category = "Ramms Bridge|Inbound")
+	static FText MakeButtonDisplayText(const FString& Label);
+
+	/**
 	 * Whether two panel payloads are the SAME panel, differing only in what a running action
 	 * updates.
 	 *
