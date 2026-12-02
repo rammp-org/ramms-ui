@@ -8,6 +8,7 @@
 #include "Interfaces/IRammsCameraProvider.h"
 #include "Engine/Texture.h"
 #include "EngineUtils.h"
+#include "GameFramework/Pawn.h"
 #include "RammsCameraProviderComponent.h"
 #include "RammsDetectionWorldMarkers.h"
 #include "UI/RammsCompassLibrary.h"
@@ -638,13 +639,12 @@ void URammsDetectionPOILayer::ClearLastTapped()
 	ApplySelectionOpacity();
 }
 
-bool URammsDetectionPOILayer::GetSelectedPOIAbsolutePosition(FVector2D& OutAbsolutePosition) const
+const URammsDetectionPOITapListener* URammsDetectionPOILayer::FindSelectedListener() const
 {
-	if (!bHasLastTapped || !POICanvas)
+	if (!bHasLastTapped)
 	{
-		return false;
+		return nullptr;
 	}
-
 	// The latest placement of the selected object, not LastTappedObject: that is a snapshot from the
 	// tap and stays put while the object moves. A keyed object is found by its id, so it is still
 	// found after its POI is reused; an unkeyed one only through the POI that was tapped, which is
@@ -661,11 +661,17 @@ bool URammsDetectionPOILayer::GetSelectedPOIAbsolutePosition(FVector2D& OutAbsol
 	{
 		POI = LastTappedPOI;
 	}
+	// None either when the object has left the push, or when the POI class has no selection
+	// dispatcher -- in which case nothing can have been tapped anyway.
 	const TObjectPtr<URammsDetectionPOITapListener>* Listener = POI ? TapListeners.Find(POI) : nullptr;
-	if (!Listener || !*Listener)
+	return Listener ? Listener->Get() : nullptr;
+}
+
+bool URammsDetectionPOILayer::GetSelectedPOIAbsolutePosition(FVector2D& OutAbsolutePosition) const
+{
+	const URammsDetectionPOITapListener* Listener = FindSelectedListener();
+	if (!Listener || !POICanvas)
 	{
-		// Either the object has left the push, or the POI class has no selection dispatcher -- in
-		// which case nothing can have been tapped anyway.
 		return false;
 	}
 
@@ -677,8 +683,106 @@ bool URammsDetectionPOILayer::GetSelectedPOIAbsolutePosition(FVector2D& OutAbsol
 	{
 		return false;
 	}
-	OutAbsolutePosition = Geometry.LocalToAbsolute((*Listener)->Object.Centroid * Size);
+	OutAbsolutePosition = Geometry.LocalToAbsolute(Listener->Object.Centroid * Size);
 	return true;
+}
+
+bool URammsDetectionPOILayer::GetSelectedPOIWorldLocation(FVector& OutWorldLocation) const
+{
+	if (!bHasLastTapped)
+	{
+		return false;
+	}
+	const UWorld* World = GetWorld();
+	const FName	  Id = LastTappedObject.InstanceId.IsEmpty() ? NAME_None : FName(*LastTappedObject.InstanceId);
+
+	if (!Id.IsNone())
+	{
+		// 1. The marker standing in the world for it: the same position the operator sees boxed.
+		for (const TWeakObjectPtr<ARammsDetectionWorldMarker>& Marker : ARammsDetectionWorldMarker::GetLiveMarkers())
+		{
+			if (Marker.IsValid() && Marker->GetWorld() == World && Marker->GetDetection().InstanceId == Id)
+			{
+				OutWorldLocation = Marker->GetDetection().WorldLocation;
+				return true;
+			}
+		}
+		// 2. A resolved point with no marker: markers turned off (bSpawnMarkers), or taken down
+		//    because the object has not been seen for a while. Still where the robot last put it.
+		for (TObjectIterator<URammsDetectionWorldMarkers> It; It; ++It)
+		{
+			if (It->GetWorld() != World || It->IsTemplate())
+			{
+				continue;
+			}
+			for (const FRammsDetectionWorldPoint& Point : It->GetWorldPoints())
+			{
+				if (Point.InstanceId == Id)
+				{
+					OutWorldLocation = Point.WorldLocation;
+					return true;
+				}
+			}
+		}
+	}
+
+	// 3. Nothing has resolved it yet: unproject its centroid through the depth stream, the way the
+	//    markers component would. Needs the POI's live (normalized) placement and a markers
+	//    component to ask, since that component owns the camera lookups.
+	const URammsDetectionPOITapListener* Listener = FindSelectedListener();
+	if (!Listener)
+	{
+		return false;
+	}
+	for (TObjectIterator<URammsDetectionWorldMarkers> It; It; ++It)
+	{
+		if (It->GetWorld() == World && !It->IsTemplate()
+			&& It->DeriveWorldLocation(Listener->Object.Source, Listener->Object.Centroid, OutWorldLocation))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+bool URammsDetectionPOILayer::GetDistanceToSelectedPOI(const AActor* From, float& OutDistanceMetres, bool bIgnoreHeight) const
+{
+	OutDistanceMetres = -1.0f;
+	if (!From)
+	{
+		From = GetOwningPlayerPawn();
+	}
+	FVector Target;
+	if (!From || !GetSelectedPOIWorldLocation(Target))
+	{
+		return false;
+	}
+	const FVector Delta = Target - From->GetActorLocation();
+	const double  DistanceUU = bIgnoreHeight ? Delta.Size2D() : Delta.Size();
+	OutDistanceMetres = static_cast<float>(DistanceUU / 100.0); // Unreal units are centimetres
+	return true;
+}
+
+bool URammsDetectionPOILayer::IsSelectedPOIWithinDistance(
+	const AActor* From, float& OutDistanceMetres, float NearDistance, float Hysteresis, bool bIgnoreHeight)
+{
+	const FName SelectedId = bHasLastTapped && !LastTappedObject.InstanceId.IsEmpty() ? FName(*LastTappedObject.InstanceId) : NAME_None;
+	if (!bHasNearState || NearStateInstanceId != SelectedId)
+	{
+		// A new selection starts from "far", so the close-up image is earned rather than inherited.
+		bSelectedPOIWasNear = false;
+		NearStateInstanceId = SelectedId;
+		bHasNearState = true;
+	}
+
+	if (!GetDistanceToSelectedPOI(From, OutDistanceMetres, bIgnoreHeight))
+	{
+		bSelectedPOIWasNear = false;
+		return false;
+	}
+	const float Limit = bSelectedPOIWasNear ? NearDistance + FMath::Max(Hysteresis, 0.0f) : NearDistance;
+	bSelectedPOIWasNear = OutDistanceMetres <= Limit;
+	return bSelectedPOIWasNear;
 }
 
 bool URammsDetectionPOILayer::PointCompassAtSelectedPOI(

@@ -23,6 +23,7 @@
 #include "UI/RammsSelectionTint.h"
 #include "RammsDetectionPOILayer.generated.h"
 
+class AActor;
 class UCanvasPanel;
 class IRammsCameraProvider;
 class URammsDetectionPOILayer;
@@ -223,6 +224,43 @@ public:
 	bool PointCompassAtSelectedPOI(UWidget* Compass, float& OutAngleDegrees, float AngleOffset = 0.0f,
 		float DeltaTime = 0.0f, float InterpSpeed = 0.0f);
 
+	/**
+	 * Where the selected object is in the world, in Unreal units. Found, in order, from: the world
+	 * marker standing for it, the last resolved world points of a Ramms Detection World Markers
+	 * component, or its centroid unprojected through the camera's depth stream. False when nothing is
+	 * selected or none of those can place it (a 2D-only object with no depth to read).
+	 *
+	 * Works while the object's POI is hidden because a world marker stands for it, which the
+	 * screen-space Get Selected POI Absolute Position cannot.
+	 */
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Compass")
+	bool GetSelectedPOIWorldLocation(FVector& OutWorldLocation) const;
+
+	/**
+	 * How far From is from the selected object, in METRES.
+	 *
+	 * From is the chair: pass the actor that stands for it. Left empty, the owning player's pawn is
+	 * used. Ignore Height (on by default) measures across the floor only, so a cup on a worktop is as
+	 * close as the spot on the floor beneath it -- which is what "the chair is close" means.
+	 *
+	 * @return False, with OutDistanceMetres -1, when nothing is selected, the object cannot be placed
+	 *         in the world, or there is no From actor.
+	 */
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Compass", meta = (AdvancedDisplay = "bIgnoreHeight"))
+	bool GetDistanceToSelectedPOI(const AActor* From, float& OutDistanceMetres, bool bIgnoreHeight = true) const;
+
+	/**
+	 * Whether From (the chair) is within Near Distance metres of the selected object: the switch for
+	 * the compass's close-up image.
+	 *
+	 * Hysteresis stops it flickering when the chair sits right on the line: once near, it stays near
+	 * until the distance passes Near Distance + Hysteresis. It forgets when the selection changes.
+	 * False whenever Get Distance To Selected POI would be, with OutDistanceMetres -1.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "RAMMS|Compass", meta = (AdvancedDisplay = "Hysteresis,bIgnoreHeight"))
+	bool IsSelectedPOIWithinDistance(const AActor* From, float& OutDistanceMetres, float NearDistance = 1.0f,
+		float Hysteresis = 0.1f, bool bIgnoreHeight = true);
+
 	/** Called by a POI's listener. */
 	void NotifyPOITapped(UUserWidget* POI, const FRammsBridgeDetectedObject& Object);
 
@@ -314,6 +352,14 @@ private:
 	FRammsBridgeDetectedObject LastTappedObject;
 
 	bool bHasLastTapped = false;
+
+	/** The selected POI's live listener, holding its latest placement, or null if it has left. */
+	const URammsDetectionPOITapListener* FindSelectedListener() const;
+
+	/** IsSelectedPOIWithinDistance's last answer, and which object it was for. */
+	bool  bSelectedPOIWasNear = false;
+	FName NearStateInstanceId;
+	bool  bHasNearState = false;
 
 	/** Likewise for a duplicate instance_id. */
 	bool bWarnedAboutDuplicateId = false;
