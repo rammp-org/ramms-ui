@@ -210,6 +210,9 @@ void URammsBoundingBoxOverlay::UpdateMarkers(const FVector2D& LocalSize)
 	FVector2D								  PaneOffset, PaneSize;
 	GetPaneRect(MarkerPane, LocalSize, PaneOffset, PaneSize);
 
+	// While the selected detection is on this overlay, every other marker is told so (to dim itself).
+	const bool bAnySelected = IsSelectedDetectionShown();
+
 	int32 NextUnkeyed = 0;
 	for (int32 i = 0; i < Wanted; ++i)
 	{
@@ -244,6 +247,7 @@ void URammsBoundingBoxOverlay::UpdateMarkers(const FVector2D& LocalSize)
 		Marker->StreamID = MarkerStreamID;
 		Marker->SetOverlay(this);
 		Marker->bSelected = !Box.ID.IsNone() && Box.ID == SelectedDetectionID;
+		Marker->bOtherSelected = bAnySelected && !Marker->bSelected;
 		Marker->SetDetection(Box);
 		Marker->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 
@@ -353,7 +357,35 @@ void URammsBoundingBoxOverlay::SetSelectedDetectionID(FName InID)
 	{
 		SelectedDetectionID = InID;
 		bMarkersDirty = true;
+		InvalidateLayoutAndVolatility(); // the drawn boxes too
 	}
+}
+
+bool URammsBoundingBoxOverlay::IsSelectedDetectionShown() const
+{
+	return !SelectedDetectionID.IsNone()
+		&& Boxes.ContainsByPredicate([this](const FRammsBoundingBox& Box) { return Box.ID == SelectedDetectionID; });
+}
+
+FLinearColor URammsBoundingBoxOverlay::ResolveDrawnBoxColor(const FRammsBoundingBox& Box, int32 Index) const
+{
+	if (bPaintSelectionShown)
+	{
+		if (!Box.ID.IsNone() && Box.ID == SelectedDetectionID)
+		{
+			return SelectedBoxColor;
+		}
+		FLinearColor Colour = ResolveBoxColor(Box, Index);
+		Colour.A *= FMath::Clamp(UnselectedBoxOpacity, 0.0f, 1.0f);
+		return Colour;
+	}
+	return ResolveBoxColor(Box, Index);
+}
+
+float URammsBoundingBoxOverlay::GetDrawnLineThickness(const FRammsBoundingBox& Box) const
+{
+	const bool bSelectedBox = bPaintSelectionShown && !Box.ID.IsNone() && Box.ID == SelectedDetectionID;
+	return GetEffectiveLineThickness() * (bSelectedBox ? FMath::Max(SelectedLineScale, 1.0f) : 1.0f);
 }
 
 void URammsBoundingBoxOverlay::ClearDetections()
@@ -597,6 +629,7 @@ int32 URammsBoundingBoxOverlay::NativePaint(const FPaintArgs& Args,
 
 	// Draw all boxes on a layer above the base
 	const int32 BoxLayerId = LayerId + 1;
+	bPaintSelectionShown = IsSelectedDetectionShown();
 
 	const int32		EffectivePanes = FMath::Clamp(PaneCount, 1, 4);
 	const FVector2D FullSize = AllottedGeometry.GetLocalSize();
@@ -640,9 +673,9 @@ int32 URammsBoundingBoxOverlay::NativePaint(const FPaintArgs& Args,
 void URammsBoundingBoxOverlay::DrawRectBox(const FRammsBoundingBox& Box, int32 Index,
 	const FGeometry& Geom, FSlateWindowElementList& OutDrawElements, int32 LayerId) const
 {
-	const FLinearColor BoxColor = ResolveBoxColor(Box, Index);
+	const FLinearColor BoxColor = ResolveDrawnBoxColor(Box, Index);
 	const FVector2D	   GeomSize = Geom.GetLocalSize();
-	const float		   T = GetEffectiveLineThickness();
+	const float		   T = GetDrawnLineThickness(Box);
 
 	// Convert normalized coords to local pixel coords and normalize extents
 	const float RawX0 = Box.Position.X * GeomSize.X;
@@ -722,9 +755,9 @@ void URammsBoundingBoxOverlay::DrawRectBox(const FRammsBoundingBox& Box, int32 I
 void URammsBoundingBoxOverlay::DrawRotatedRectBox(const FRammsBoundingBox& Box, int32 Index,
 	const FGeometry& Geom, FSlateWindowElementList& OutDrawElements, int32 LayerId) const
 {
-	const FLinearColor BoxColor = ResolveBoxColor(Box, Index);
+	const FLinearColor BoxColor = ResolveDrawnBoxColor(Box, Index);
 	const FVector2D	   GeomSize = Geom.GetLocalSize();
-	const float		   T = GetEffectiveLineThickness();
+	const float		   T = GetDrawnLineThickness(Box);
 
 	// Compute rotated corners
 	const FVector2D Center = Box.GetCenter() * GeomSize;
@@ -787,9 +820,9 @@ void URammsBoundingBoxOverlay::DrawPolygonBox(const FRammsBoundingBox& Box, int3
 		return;
 	}
 
-	const FLinearColor BoxColor = ResolveBoxColor(Box, Index);
+	const FLinearColor BoxColor = ResolveDrawnBoxColor(Box, Index);
 	const FVector2D	   GeomSize = Geom.GetLocalSize();
-	const float		   T = GetEffectiveLineThickness();
+	const float		   T = GetDrawnLineThickness(Box);
 	const int32		   NumVerts = Box.PolygonPoints.Num();
 
 	ScratchPoints.Reset(NumVerts + 1);

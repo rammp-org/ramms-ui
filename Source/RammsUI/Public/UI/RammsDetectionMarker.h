@@ -3,12 +3,17 @@
 // A widget placed on one detection by URammsBoundingBoxOverlay (MarkerWidgetClass): for example an
 // outline the user taps, with the object's label. Make a Blueprint subclass, lay it out, and implement
 // OnDetectionSet to show the detection; call PostObjectTapped from its button.
+//
+// The selected object (the bridge's selected_instance_id) is drawn in SelectedColour -- the colour
+// of its 3D box -- and, while one is selected, every other marker on the overlay is dimmed to
+// UnselectedOpacity: see ApplySelectionStyle.
 
 #pragma once
 
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
 #include "RammsDetectionTypes.h"
+#include "UI/RammsSelectionTint.h"
 #include "RammsDetectionMarker.generated.h"
 
 class URammsBoundingBoxOverlay;
@@ -44,12 +49,43 @@ public:
 	UPROPERTY(BlueprintReadOnly, Category = "Detection")
 	bool bSelected = false;
 
+	/** Another detection on this marker's overlay is the selected one. Set before OnDetectionSet. */
+	UPROPERTY(BlueprintReadOnly, Category = "Detection")
+	bool bOtherSelected = false;
+
+	/** Draw the selected marker in SelectedColour and dim the others (ApplySelectionStyle's default). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Detection|Selection")
+	bool bShowSelection = true;
+
+	/**
+	 * The selected marker's colour: its button's outline and fill, and a ring round its label (see
+	 * FRammsSelectionTint). The selected 3D box's colour (ARammsDetectionWorldMarker::SelectedColour).
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Detection|Selection", meta = (EditCondition = "bShowSelection"))
+	FLinearColor SelectedColour = FLinearColor(FColor(255, 206, 64));
+
+	/** Width of the ring round the selected marker's label (Slate units). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Detection|Selection", meta = (EditCondition = "bShowSelection", ClampMin = "0"))
+	float SelectedRingWidth = 3.0f;
+
+	/** Opacity of the other markers while one is selected; 1 does not dim them. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Detection|Selection", meta = (EditCondition = "bShowSelection", ClampMin = "0", ClampMax = "1"))
+	float UnselectedOpacity = 0.5f;
+
 	/** Set by the overlay whenever this marker is given a detection, or its detection is updated. */
 	void SetDetection(const FRammsBoundingBox& InDetection);
 
 	/** Called on every SetDetection: show the detection (its Label, ID, Confidence ...). */
 	UFUNCTION(BlueprintImplementableEvent, Category = "Detection")
 	void OnDetectionSet(const FRammsBoundingBox& InDetection);
+
+	/**
+	 * Show bSelected and bOtherSelected; called on every SetDetection, after OnDetectionSet. By default
+	 * (bShowSelection) the selected marker's buttons and borders take SelectedColour and the others are
+	 * dimmed to UnselectedOpacity, through Color And Opacity. Override it to draw selection your own way.
+	 */
+	UFUNCTION(BlueprintNativeEvent, Category = "Detection|Selection")
+	void ApplySelectionStyle();
 
 	/**
 	 * Tell the robot this object was tapped, with Detection.ID and StreamID. When the tap was a press on
@@ -82,6 +118,9 @@ private:
 	bool IsCursorOver(FVector2D& OutCursor) const;
 
 	TWeakObjectPtr<URammsBoundingBoxOverlay> Overlay;
+
+	/** What ApplySelectionStyle changed, so it can put it back. */
+	FRammsSelectionTint SelectionTint;
 
 	/**
 	 * The pending press on this marker: where on the image (normalized, unclamped), from which pointer,

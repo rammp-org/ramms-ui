@@ -88,6 +88,21 @@ public:
 		meta = (EditCondition = "ColorMode == ERammsBBoxColorMode::Palette"))
 	TArray<FLinearColor> ColorPalette;
 
+	/**
+	 * The selected detection's box (SetSelectedDetectionID: the bridge's selected_instance_id): drawn
+	 * in this colour, SelectedLineScale times as thick, and every other box at UnselectedBoxOpacity.
+	 * The selected 3D box's colour (ARammsDetectionWorldMarker::SelectedColour).
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Bounding Box|Appearance")
+	FLinearColor SelectedBoxColor = FLinearColor(FColor(255, 206, 64));
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Bounding Box|Appearance", meta = (ClampMin = "1", ClampMax = "4"))
+	float SelectedLineScale = 2.0f;
+
+	/** Opacity of the other boxes while the selected one is shown; 1 does not dim them. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Bounding Box|Appearance", meta = (ClampMin = "0", ClampMax = "1"))
+	float UnselectedBoxOpacity = 0.5f;
+
 	/** Label text background opacity */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Bounding Box|Appearance",
 		meta = (ClampMin = "0.0", ClampMax = "1.0"))
@@ -164,7 +179,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Bounding Box|Markers")
 	const FString& GetMarkerStreamID() const { return MarkerStreamID; }
 
-	/** Mark one detection as selected (its marker's bSelected); None for none. */
+	/**
+	 * Mark one detection as selected (its marker's bSelected; its drawn box in SelectedBoxColor); None
+	 * for none. URammsCameraWidget sets it from each bridge push's selected_instance_id.
+	 */
 	UFUNCTION(BlueprintCallable, Category = "Bounding Box|Markers")
 	void SetSelectedDetectionID(FName InID);
 
@@ -323,6 +341,16 @@ private:
 
 	/** Resolve the display color for a box */
 	FLinearColor ResolveBoxColor(const FRammsBoundingBox& Box, int32 Index) const;
+
+	/** ResolveBoxColor, or the selection's colours while the selected detection is shown. */
+	FLinearColor ResolveDrawnBoxColor(const FRammsBoundingBox& Box, int32 Index) const;
+	float		 GetDrawnLineThickness(const FRammsBoundingBox& Box) const;
+
+	/** Whether the selected detection is among the boxes. */
+	bool IsSelectedDetectionShown() const;
+
+	/** IsSelectedDetectionShown, worked out once per paint. */
+	mutable bool bPaintSelectionShown = false;
 
 	/** Generate a color from a label string hash */
 	static FLinearColor ColorFromLabelHash(const FText& Label);

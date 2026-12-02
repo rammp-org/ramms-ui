@@ -97,6 +97,16 @@ public:
 	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Display", meta = (ClampMin = "0.6", ClampMax = "2.0"))
 	float InterfaceScale = 1.0f;
 
+	// ── Selection ───────────────────────────────────────
+
+	/**
+	 * A tap that lands on nothing that takes it -- not a button, an object (a 3D box, a marker on a
+	 * camera image, a POI) or a gesture, but the 3D view, a camera image or an overlay -- deselects:
+	 * it sends an object_tapped event with an empty instance_id. See URammsWorldTapLayer.
+	 */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Selection")
+	bool bTapOffToDeselect = true;
+
 	// ── Zoom ────────────────────────────────────────────
 
 	/**

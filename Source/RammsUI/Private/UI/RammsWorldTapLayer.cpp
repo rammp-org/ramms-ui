@@ -13,10 +13,17 @@
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "InputCoreTypes.h"
+#include "Engine/Engine.h"
+#include "RammsBridgeSubsystem.h"
 #include "RammsCameraZoom.h"
 #include "RammsUserSettings.h"
 #include "TimerManager.h"
 #include "RammsWorldTappable.h"
+#include "Slate/SObjectWidget.h"
+#include "UI/RammsBoundingBoxOverlay.h"
+#include "UI/RammsCameraWidget.h"
+#include "UI/RammsDetectionPOILayer.h"
+#include "UI/RammsSceneCameraView.h"
 #include "Widgets/SViewport.h"
 
 /**
@@ -38,6 +45,16 @@ public:
 		if (URammsWorldTapLayer* L = Layer.Get())
 		{
 			L->TrackBackgroundPress(MouseEvent);
+			L->TrackSurfacePress(MouseEvent);
+		}
+		return false;
+	}
+
+	virtual bool HandleMouseButtonDownEvent(FSlateApplication& SlateApp, const FPointerEvent& MouseEvent) override
+	{
+		if (URammsWorldTapLayer* L = Layer.Get())
+		{
+			L->BeginSurfacePress(MouseEvent);
 		}
 		return false;
 	}
@@ -47,6 +64,7 @@ public:
 		if (URammsWorldTapLayer* L = Layer.Get())
 		{
 			L->EndBackgroundPress(MouseEvent);
+			L->EndSurfacePress(MouseEvent);
 		}
 		return false;
 	}
@@ -109,6 +127,7 @@ void URammsWorldTapLayer::NativeDestruct()
 	}
 	TapWatcher.Reset();
 	PendingPointer = INDEX_NONE;
+	SurfacePointer = INDEX_NONE;
 	ZoomPointer = INDEX_NONE;
 	LastSceneTapTime = -1.0;
 	if (const UWorld* World = GetWorld())
@@ -184,7 +203,7 @@ void URammsWorldTapLayer::EndBackgroundPress(const FPointerEvent& PointerEvent)
 	LastSceneTapTime = FPlatformTime::Seconds();
 	LastSceneTapPosition = PointerEvent.GetScreenSpacePosition();
 	bLastSceneTapTouch = bPendingTouch;
-	if (UWorld* World = GetWorld(); World && BackgroundButton.IsValid())
+	if (UWorld* World = GetWorld())
 	{
 		World->GetTimerManager().SetTimer(DelayedBackgroundClick, FTimerDelegate::CreateWeakLambda(this, [this]() { ClickBackground(); }),
 			DoubleTapSeconds, false);
@@ -200,6 +219,106 @@ void URammsWorldTapLayer::ClickBackground()
 	if (BackgroundButton.IsValid() && BackgroundButton->GetIsEnabled())
 	{
 		BackgroundButton->OnClicked.Broadcast();
+	}
+	PostTapOff(); // a tap on the scene that reached nothing tappable
+}
+
+void URammsWorldTapLayer::BeginSurfacePress(const FPointerEvent& PointerEvent)
+{
+	if (IsTapOffSurfaceAt(PointerEvent.GetScreenSpacePosition()))
+	{
+		SurfacePointer = static_cast<int32>(PointerEvent.GetPointerIndex());
+		bSurfaceTouch = PointerEvent.IsTouchEvent();
+		SurfaceStart = PointerEvent.GetScreenSpacePosition();
+		SurfaceTime = FPlatformTime::Seconds();
+		SurfaceTravel = 0.0f;
+	}
+	else if (static_cast<int32>(PointerEvent.GetPointerIndex()) == SurfacePointer && PointerEvent.IsTouchEvent() == bSurfaceTouch)
+	{
+		SurfacePointer = INDEX_NONE; // that pointer is pressing something else now
+	}
+}
+
+void URammsWorldTapLayer::TrackSurfacePress(const FPointerEvent& PointerEvent)
+{
+	if (static_cast<int32>(PointerEvent.GetPointerIndex()) == SurfacePointer && PointerEvent.IsTouchEvent() == bSurfaceTouch)
+	{
+		SurfaceTravel = FMath::Max(SurfaceTravel, static_cast<float>(FVector2D::Distance(SurfaceStart, PointerEvent.GetScreenSpacePosition())));
+	}
+}
+
+void URammsWorldTapLayer::EndSurfacePress(const FPointerEvent& PointerEvent)
+{
+	if (static_cast<int32>(PointerEvent.GetPointerIndex()) != SurfacePointer || PointerEvent.IsTouchEvent() != bSurfaceTouch)
+	{
+		return;
+	}
+	SurfacePointer = INDEX_NONE;
+	TrackSurfacePress(PointerEvent);
+	// The same test as a tap on the scene: a drag or a long press is not a tap.
+	if (SurfaceTravel <= BackgroundTapSlop * PointerScale() && FPlatformTime::Seconds() - SurfaceTime <= BackgroundTapSeconds)
+	{
+		PostTapOff();
+	}
+}
+
+bool URammsWorldTapLayer::IsTapOffSurfaceAt(FVector2D ScreenPosition) const
+{
+	if (!FSlateApplication::IsInitialized() || !bTapsEnabled)
+	{
+		return false;
+	}
+	// This layer's HUD: the user widget whose tree holds the background button (W_RAMMS_UI), or this
+	// layer. Only a press in it is this layer's to judge, so two HUDs do not both deselect for one tap.
+	const UUserWidget* Hud = BackgroundButton.IsValid() ? BackgroundButton->GetTypedOuter<UUserWidget>() : GetTypedOuter<UUserWidget>();
+	FSlateApplication& Slate = FSlateApplication::Get();
+	const FWidgetPath  Path = Slate.LocateWindowUnderMouse(ScreenPosition, Slate.GetInteractiveTopLevelWindows(), false, 0);
+	static const FName ObjectWidgetType(TEXT("SObjectWidget"));
+	const auto		   UserWidgetOf = [](const TSharedRef<SWidget>& Widget) -> const UUserWidget* {
+		  return Widget->GetType() == ObjectWidgetType ? StaticCastSharedRef<SObjectWidget>(Widget)->GetWidgetObject() : nullptr;
+	};
+	bool bInHud = false;
+	for (const FArrangedWidget& Arranged : Path.Widgets.GetInternalArray())
+	{
+		bInHud |= UserWidgetOf(Arranged.Widget) == Hud;
+	}
+	if (!bInHud)
+	{
+		return false;
+	}
+	// From the widget under the finger up to the first user widget: a control on the way took the
+	// press (a camera widget's own buttons); otherwise that user widget says what was pressed.
+	static const TSet<FName> Controls = { TEXT("SButton"), TEXT("SCheckBox"), TEXT("SSlider"), TEXT("SEditableText"),
+		TEXT("SEditableTextBox"), TEXT("SMultiLineEditableText"), TEXT("SComboButton"), TEXT("SScrollBar"), TEXT("SScrollBox") };
+	for (int32 Index = Path.Widgets.Num() - 1; Index >= 0; --Index)
+	{
+		const TSharedRef<SWidget>& Widget = Path.Widgets[Index].Widget;
+		if (Controls.Contains(Widget->GetType()) || Widget->GetTypeAsString().StartsWith(TEXT("SSpinBox")))
+		{
+			return false;
+		}
+		if (const UUserWidget* Pressed = UserWidgetOf(Widget))
+		{
+			// A camera image (the scene camera, the portal's overlay camera) or the gaps on one. Not
+			// this layer: a press on it is a press on the scene, which ClickBackground answers once it
+			// knows it was a tap. Nor the HUD's own widgets, the engine panel or the top bar.
+			return Pressed->IsA<URammsCameraWidget>() || Pressed->IsA<URammsSceneCameraView>()
+				|| Pressed->IsA<URammsDetectionPOILayer>() || Pressed->IsA<URammsBoundingBoxOverlay>();
+		}
+	}
+	return false;
+}
+
+void URammsWorldTapLayer::PostTapOff()
+{
+	if (!bTapOffToDeselect || !URammsUserSettings::Get()->bTapOffToDeselect)
+	{
+		return;
+	}
+	if (URammsBridgeSubsystem* Bridge = GEngine ? GEngine->GetEngineSubsystem<URammsBridgeSubsystem>() : nullptr)
+	{
+		Bridge->PostObjectTapped(FString()); // no instance_id: deselect
+		++TapOffsPosted;
 	}
 }
 

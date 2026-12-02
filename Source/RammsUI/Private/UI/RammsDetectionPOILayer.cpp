@@ -12,6 +12,7 @@
 #include "RammsDetectionWorldMarkers.h"
 #include "UI/RammsCompassLibrary.h"
 #include "UI/RammsDetectionPOI.h"
+#include "UI/RammsSelectionTint.h"
 #include "UObject/UObjectIterator.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogRammsDetectionPOI, Log, All);
@@ -86,7 +87,7 @@ void URammsDetectionPOILayer::NativeConstruct()
 
 			// A push may already have arrived before this layer was constructed, and the next one is
 			// on the producer's schedule: show what is current rather than nothing until then.
-			SetDetectedObjects(Bridge->GetLastDetectedObjects());
+			HandleDetectedObjects(Bridge->GetLastDetectedObjects());
 		}
 	}
 }
@@ -160,7 +161,40 @@ TSet<FName> URammsDetectionPOILayer::CollectWorldMarkedIds() const
 
 void URammsDetectionPOILayer::HandleDetectedObjects(const FRammsBridgeDetectedObjects& InObjects)
 {
-	SetDetectedObjects(InObjects);
+	// A copy, as in SetDetectedObjects: InObjects is the subsystem's own member.
+	const FRammsBridgeDetectedObjects Objects = InObjects;
+	SetDetectedObjects(Objects);
+	FollowPushedSelection(Objects);
+}
+
+void URammsDetectionPOILayer::FollowPushedSelection(const FRammsBridgeDetectedObjects& Objects)
+{
+	// Only a CHANGE in what the bridge says is selected moves the selection: a push that repeats it
+	// leaves a tap made since (which the orchestrator may not have answered yet) as it is.
+	const FString& Pushed = Objects.SelectedInstanceId;
+	if (!bFollowBridgeSelection || Pushed.Equals(LastPushedSelectedId, ESearchCase::CaseSensitive))
+	{
+		return;
+	}
+	LastPushedSelectedId = Pushed;
+	if (Pushed.IsEmpty())
+	{
+		LastTappedPOI = nullptr;
+		LastTappedObject = FRammsBridgeDetectedObject();
+		bHasLastTapped = false;
+	}
+	else
+	{
+		const FRammsBridgeDetectedObject* Found = Objects.Objects.FindByPredicate(
+			[&Pushed](const FRammsBridgeDetectedObject& Object) { return Object.InstanceId.Equals(Pushed, ESearchCase::CaseSensitive); });
+		LastTappedObject = Found ? *Found : FRammsBridgeDetectedObject();
+		LastTappedObject.InstanceId = Pushed;
+		bHasLastTapped = true;
+		const TObjectPtr<UUserWidget>* POI = POIsById.Find(FName(*Pushed));
+		LastTappedPOI = POI ? POI->Get() : nullptr;
+	}
+	UE_LOG(LogRammsDetectionPOI, Verbose, TEXT("[%s] selection from the bridge: '%s'"), *GetName(), *Pushed);
+	ApplySelectionOpacity();
 }
 
 IRammsCameraProvider* URammsDetectionPOILayer::FindStreamProvider(const FString& StreamID)
@@ -571,6 +605,7 @@ void URammsDetectionPOILayer::ReleasePOI(UUserWidget* POI)
 	{
 		LastTappedPOI = nullptr; // the object it showed stays in LastTappedObject
 	}
+	POITints.Remove(POI);
 	POI->RemoveFromParent();
 }
 
@@ -688,7 +723,13 @@ void URammsDetectionPOILayer::ApplySelectionOpacity()
 	const float Dimmed = FMath::Clamp(UnselectedPOIOpacity, 0.0f, 1.0f);
 	for (const TPair<FName, TObjectPtr<UUserWidget>>& Pair : POIsById)
 	{
-		SetAlpha(Pair.Value, !bAnySelected || Pair.Key == SelectedId ? 1.0f : Dimmed);
+		const bool bIsSelected = bAnySelected && Pair.Key == SelectedId;
+		SetAlpha(Pair.Value, !bAnySelected || bIsSelected ? 1.0f : Dimmed);
+		if (Pair.Value)
+		{
+			// In the selected colour, as its 3D box and its marker on a camera image are.
+			POITints.FindOrAdd(Pair.Value.Get()).Apply(Pair.Value, bHighlightSelectedPOI && bIsSelected, SelectedPOIColour, SelectedRingWidth);
+		}
 	}
 	for (const TObjectPtr<UUserWidget>& POI : UnkeyedPOIs)
 	{

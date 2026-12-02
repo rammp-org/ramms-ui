@@ -20,6 +20,7 @@
 #include "RammsBridgeSubsystem.h"
 #include "RammsCameraStreamSettings.h"
 #include "UI/RammsBaseWidget.h"
+#include "UI/RammsSelectionTint.h"
 #include "RammsDetectionPOILayer.generated.h"
 
 class UCanvasPanel;
@@ -140,14 +141,36 @@ public:
 	FName POISelectedDispatcherName = TEXT("OnSelected");
 
 	/**
-	 * Opacity of every POI except the last tapped one, while the last tapped object (by instance_id)
-	 * is on this layer. With nothing tapped, or the tapped object no longer listed, every POI is
+	 * Opacity of every POI except the selected one -- the last tapped, or the bridge's selection (see
+	 * bFollowBridgeSelection) -- while the selected object (by instance_id) is on this layer. With
+	 * nothing selected, or the selected object no longer listed, every POI is
 	 * fully opaque. Applied through the POI's Color And Opacity, which multiplies with the Render
 	 * Opacity the POI sets for its own edge fade, so the two do not overwrite each other. 1 turns
 	 * the dimming off.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Detection", meta = (ClampMin = "0", ClampMax = "1"))
 	float UnselectedPOIOpacity = 0.4f;
+
+	/**
+	 * Follow the bridge's selection (selected_instance_id) as well as taps on this layer: when a push
+	 * names a different object from the push before it -- the orchestrator answering a tap on a 3D
+	 * box, a camera marker or this layer, or a deselect -- that object becomes the selected POI (none
+	 * for ""). A push that repeats the bridge's selection leaves a tap made since as it is.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Detection")
+	bool bFollowBridgeSelection = true;
+
+	/** Draw the selected POI in SelectedPOIColour (its dot filled, a ring round its label: FRammsSelectionTint). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Detection")
+	bool bHighlightSelectedPOI = true;
+
+	/** The selected 3D box's colour (ARammsDetectionWorldMarker::SelectedColour). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Detection", meta = (EditCondition = "bHighlightSelectedPOI"))
+	FLinearColor SelectedPOIColour = FLinearColor(FColor(255, 206, 64));
+
+	/** Width of the ring round the selected POI's label (Slate units). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Detection", meta = (EditCondition = "bHighlightSelectedPOI", ClampMin = "0"))
+	float SelectedRingWidth = 3.0f;
 
 	/** A POI on this layer was tapped (its selection dispatcher fired). */
 	UPROPERTY(BlueprintAssignable, Category = "RAMMS|Detection")
@@ -226,6 +249,15 @@ protected:
 private:
 	UFUNCTION()
 	void HandleDetectedObjects(const FRammsBridgeDetectedObjects& InObjects);
+
+	/** Take the push's selected_instance_id as the selection when it changed (bFollowBridgeSelection). */
+	void FollowPushedSelection(const FRammsBridgeDetectedObjects& Objects);
+
+	/** The selected_instance_id of the last push, to tell a change from a repeat. */
+	FString LastPushedSelectedId;
+
+	/** What drawing each POI as selected changed, so it can be put back. */
+	TMap<TWeakObjectPtr<UUserWidget>, FRammsSelectionTint> POITints;
 
 	bool IsAcceptedSource(const FString& Source) const;
 
