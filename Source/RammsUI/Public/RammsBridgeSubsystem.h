@@ -275,7 +275,11 @@ public:
 	/** For the polling fallback: every buffered event with seq > SinceSequence, as individual JSON strings. */
 	void GetEventsSince(int32 SinceSequence, int32& OutLatestSequence, TArray<FString>& OutEvents) const;
 
-	/** Raises a property-changed notification so Remote Control's WebSocket subscription sees code-side writes. */
+	/**
+	 * Call after code writes a property that a Remote Control preset exposes: a plain assignment raises no change event, so
+	 * without this a client subscribed to the preset (preset.register) gets no PresetFieldsChanged. Any object and property
+	 * a preset exposes (or a field inside it), in every build.
+	 */
 	UFUNCTION(BlueprintCallable, Category = "Ramms Bridge|Outbound")
 	static void NotifyPropertyChanged(UObject* Object, FName PropertyName);
 

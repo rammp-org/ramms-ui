@@ -4,6 +4,11 @@
 
 #include "Engine/World.h"
 
+#include "HAL/IConsoleManager.h"
+#include "RemoteControlField.h"
+#include "RemoteControlPreset.h"
+#include "UObject/UObjectHash.h"
+
 #include "Dom/JsonValue.h"
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
@@ -22,6 +27,51 @@ namespace
 			TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&Out);
 		FJsonSerializer::Serialize(Object, Writer);
 		return Out;
+	}
+
+	/** NotifyPropertyChanged's routes to the Remote Control presets: see CVarBridgePresetNotifyRoute. */
+	enum class EPresetNotifyRoute : int32
+	{
+		None = 0,
+		Direct = 1,
+		EditorEvent = 2,
+	};
+
+	TAutoConsoleVariable<int32> CVarBridgePresetNotifyRoute(
+		TEXT("Ramms.Bridge.PresetNotifyRoute"),
+		-1,
+		TEXT("How NotifyPropertyChanged tells the Remote Control presets that an exposed property changed. -1 (default): the editor's property-changed event in an editor build (PIE, -game on the editor binary), the presets directly in a game build. 0: nothing, leaving it to Remote Control's own property watchers (to test them). 1: the presets directly. 2: the editor event (an editor build only: a game build has none, so this does nothing there)."));
+
+	/**
+	 * Tells every loaded Remote Control preset that exposes Object's PropertyName (the property, or a field inside it) that it
+	 * changed: the event a preset raises itself when it sees a change, and the one Web Remote Control's preset subscriptions
+	 * (preset.register) answer with PresetFieldsChanged, reading the value at the end of the frame. Returns how many exposed
+	 * fields were told.
+	 */
+	int32 NotifyPresetsOfChange(UObject* Object, FName PropertyName)
+	{
+		int32 Notified = 0;
+		ForEachObjectOfClass(
+			URemoteControlPreset::StaticClass(), [Object, PropertyName, &Notified](UObject* PresetObject) {
+				URemoteControlPreset* Preset = CastChecked<URemoteControlPreset>(PresetObject);
+				TSet<FGuid>			  Changed;
+				for (const TWeakPtr<FRemoteControlProperty>& Weak : Preset->GetExposedEntities<FRemoteControlProperty>())
+				{
+					const TSharedPtr<FRemoteControlProperty> Exposed = Weak.Pin();
+					if (Exposed && Exposed->FieldPathInfo.GetSegmentCount() > 0 && Exposed->FieldPathInfo.GetFieldSegment(0).Name == PropertyName
+						&& Exposed->GetBoundObjects().Contains(Object))
+					{
+						Changed.Add(Exposed->GetId());
+					}
+				}
+				if (Changed.Num())
+				{
+					Notified += Changed.Num();
+					Preset->OnExposedPropertiesModified().Broadcast(Preset, Changed);
+				}
+			},
+			/*bIncludeDerivedClasses*/ true, RF_ClassDefaultObject | RF_ArchetypeObject, EInternalObjectFlags::Garbage);
+		return Notified;
 	}
 } // namespace
 
@@ -380,25 +430,51 @@ void URammsBridgeSubsystem::GetEventsSince(int32 SinceSequence, int32& OutLatest
 
 void URammsBridgeSubsystem::NotifyPropertyChanged(UObject* Object, FName PropertyName)
 {
-	// Remote Control preset subscriptions run in -game and packaged builds too. The editor learns of the change
-	// from OnObjectPropertyChanged, which exists only WITH_EDITOR; game builds have no such delegate, and Remote
-	// Control polls watched properties there instead (RemoteControl.FramesBetweenPropertyWatch), so they need
-	// nothing here.
+	// Remote Control preset subscriptions (preset.register) answer with PresetFieldsChanged when a preset raises
+	// OnExposedPropertiesModified, and a preset raises it for two causes only: the editor's OnObjectPropertyChanged, which
+	// exists only WITH_EDITOR, and its property watchers (RemoteControl.FramesBetweenPropertyWatch), which a packaged build
+	// relies on and which, in the LinuxArm64 package, caught the first change and then no other. So a game build tells the
+	// presets itself; an editor build raises the editor event and the presets map it to their exposed fields.
+	// Ramms.Bridge.PresetNotifyRoute picks another route, to test one alone.
 	if (!Object)
 	{
 		return;
 	}
 
-	if (FProperty* Property = Object->GetClass()->FindPropertyByName(PropertyName))
-	{
-#if WITH_EDITOR
-		FPropertyChangedEvent ChangedEvent(Property, EPropertyChangeType::ValueSet);
-		FCoreUObjectDelegates::OnObjectPropertyChanged.Broadcast(Object, ChangedEvent);
-#endif
-	}
-	else
+	FProperty* Property = Object->GetClass()->FindPropertyByName(PropertyName);
+	if (!Property)
 	{
 		UE_LOG(LogTemp, Warning, TEXT("[Bridge] NotifyPropertyChanged: '%s' has no property '%s'"),
 			*Object->GetName(), *PropertyName.ToString());
+		return;
+	}
+
+	const int32		   Setting = CVarBridgePresetNotifyRoute.GetValueOnGameThread();
+	EPresetNotifyRoute Route = static_cast<EPresetNotifyRoute>(Setting);
+	if (Setting < 0)
+	{
+		Route = WITH_EDITOR ? EPresetNotifyRoute::EditorEvent : EPresetNotifyRoute::Direct;
+	}
+	switch (Route)
+	{
+		case EPresetNotifyRoute::Direct:
+		{
+			const int32 Notified = NotifyPresetsOfChange(Object, PropertyName);
+			UE_LOG(LogRammsBridge, Verbose, TEXT("NotifyPropertyChanged: %s.%s told %d exposed field(s)"),
+				*Object->GetName(), *PropertyName.ToString(), Notified);
+			break;
+		}
+		case EPresetNotifyRoute::EditorEvent:
+		{
+#if WITH_EDITOR
+			FPropertyChangedEvent ChangedEvent(Property, EPropertyChangeType::ValueSet);
+			FCoreUObjectDelegates::OnObjectPropertyChanged.Broadcast(Object, ChangedEvent);
+#endif
+			break;
+		}
+		default:
+			UE_LOG(LogRammsBridge, Verbose, TEXT("NotifyPropertyChanged: %s.%s left to Remote Control's property watchers"),
+				*Object->GetName(), *PropertyName.ToString());
+			break;
 	}
 }
