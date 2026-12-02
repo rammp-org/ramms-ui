@@ -728,7 +728,7 @@ void URammsDetectionPOILayer::ApplySelectionOpacity()
 		if (Pair.Value)
 		{
 			// In the selected colour, as its 3D box and its marker on a camera image are.
-			POITints.FindOrAdd(Pair.Value.Get()).Apply(Pair.Value, bHighlightSelectedPOI && bIsSelected, SelectedPOIColour, SelectedRingWidth);
+			POITints.FindOrAdd(Pair.Value.Get()).Apply(Pair.Value, bHighlightSelectedPOI && bIsSelected, SelectedPOIColour, SelectedPOITextColour);
 		}
 	}
 	for (const TObjectPtr<UUserWidget>& POI : UnkeyedPOIs)

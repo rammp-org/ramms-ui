@@ -6,6 +6,11 @@
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
 #include "Components/Button.h"
+#include "Components/RichTextBlock.h"
+#include "Components/TextBlock.h"
+#include "Engine/DataTable.h"
+#include "UObject/ObjectKey.h"
+#include "UObject/Package.h"
 
 namespace
 {
@@ -21,15 +26,49 @@ namespace
 			Brush.OutlineSettings.Color = FSlateColor(Colour);
 		}
 	}
+
+	/**
+	 * A rich text style set with every style's text in Colour: made once per set and colour and kept
+	 * (rooted) for the run, so selecting and deselecting does not make a table each time.
+	 */
+	UDataTable* RecolouredStyleSet(UDataTable* Original, const FLinearColor& Colour)
+	{
+		static const FName RowStructName(TEXT("RichTextStyleRow"));
+		if (!Original || !Original->GetRowStruct() || Original->GetRowStruct()->GetFName() != RowStructName)
+		{
+			return nullptr;
+		}
+		static TMap<TPair<FObjectKey, FColor>, TWeakObjectPtr<UDataTable>> Made;
+		const TPair<FObjectKey, FColor> Key(FObjectKey(Original), Colour.ToFColor(true));
+		if (UDataTable* Found = Made.FindRef(Key).Get())
+		{
+			return Found;
+		}
+		UDataTable* Copy = DuplicateObject<UDataTable>(Original, GetTransientPackage());
+		if (!Copy)
+		{
+			return nullptr;
+		}
+		for (const TPair<FName, uint8*>& Row : Copy->GetRowMap())
+		{
+			reinterpret_cast<FRichTextStyleRow*>(Row.Value)->TextStyle.ColorAndOpacity = FSlateColor(Colour);
+		}
+		Copy->AddToRoot();
+		Made.Add(Key, Copy);
+		return Copy;
+	}
 } // namespace
 
-void FRammsSelectionTint::Apply(UUserWidget* Root, bool bSelected, const FLinearColor& Colour, float RingWidth)
+void FRammsSelectionTint::Apply(UUserWidget* Root, bool bSelected, const FLinearColor& Colour, const FLinearColor& TextColour)
 {
 	if (!Root || !Root->WidgetTree || (!bSelected && !bTinted)
-		|| (bSelected && bTinted && Colour.Equals(TintedColour) && RingWidth == TintedRingWidth))
+		|| (bSelected && bTinted && Colour.Equals(TintedColour) && TextColour.Equals(TintedTextColour)))
 	{
 		return; // already drawn that way: setting a style or a brush again would invalidate it for nothing
 	}
+
+	// Buttons and borders first; the text on the filled labels after, once they are known.
+	TArray<UWidget*> LabelTexts;
 	Root->WidgetTree->ForEachWidget([&](UWidget* Widget) {
 		if (UButton* Button = Cast<UButton>(Widget))
 		{
@@ -37,7 +76,6 @@ void FRammsSelectionTint::Apply(UUserWidget* Root, bool bSelected, const FLinear
 			if (!Look)
 			{
 				Look = &Designed.Add(Button);
-				Look->bButton = true;
 				Look->ButtonStyle = Button->GetStyle();
 				Look->ButtonBackground = Button->GetBackgroundColor();
 			}
@@ -66,44 +104,65 @@ void FRammsSelectionTint::Apply(UUserWidget* Root, bool bSelected, const FLinear
 			if (!Look)
 			{
 				Look = &Designed.Add(Border);
-				Look->BorderBrush = Border->Background;
 				Look->BorderColour = Border->GetBrushColor();
 			}
-			if (bSelected && Border->GetContent())
+			if (Look->BorderColour.A <= 0.0f)
 			{
-				// A label: its fill stays, so its text stays readable; a ring says it is selected.
-				FSlateBrush Brush = Look->BorderBrush;
-				Brush.OutlineSettings.Color = FSlateColor(Colour);
-				Brush.OutlineSettings.Width = FMath::Max(Brush.OutlineSettings.Width, RingWidth);
-				Brush.OutlineSettings.bUseBrushTransparency = false;
-				Border->SetBrush(Brush);
-				Border->SetBrushColor(Look->BorderColour);
+				return; // a container that draws nothing: nothing to fill
 			}
-			else if (bSelected)
+			Border->SetBrushColor(bSelected ? WithAlpha(Colour, Look->BorderColour.A) : Look->BorderColour);
+			if (Border->GetContent())
 			{
-				Border->SetBrush(Look->BorderBrush);
-				if (Look->BorderColour.A > 0.0f)
-				{
-					Border->SetBrushColor(WithAlpha(Colour, Look->BorderColour.A));
-				}
-			}
-			else
-			{
-				Border->SetBrush(Look->BorderBrush);
-				Border->SetBrushColor(Look->BorderColour);
+				// A label: its text goes dark on the fill, as a 3D box's label does. (ForWidgetAndChildren
+				// visits the children only, so it is given the border.)
+				UWidgetTree::ForWidgetAndChildren(Border, [&LabelTexts](UWidget* Child) {
+					if (Child->IsA<URichTextBlock>() || Child->IsA<UTextBlock>())
+					{
+						LabelTexts.AddUnique(Child);
+					}
+				});
 			}
 		}
 	});
+
+	for (UWidget* Text : LabelTexts)
+	{
+		FDesigned* Look = Designed.Find(Text);
+		if (URichTextBlock* Rich = Cast<URichTextBlock>(Text))
+		{
+			if (!Look)
+			{
+				Look = &Designed.Add(Rich);
+				Look->TextStyleSet = Rich->GetTextStyleSet();
+			}
+			UDataTable* Designed_ = Look->TextStyleSet.Get();
+			UDataTable* Wanted = bSelected ? RecolouredStyleSet(Designed_, TextColour) : Designed_;
+			if (Wanted && Rich->GetTextStyleSet() != Wanted)
+			{
+				Rich->SetTextStyleSet(Wanted);
+			}
+		}
+		else if (UTextBlock* Plain = Cast<UTextBlock>(Text))
+		{
+			if (!Look)
+			{
+				Look = &Designed.Add(Plain);
+				Look->TextColour = Plain->GetColorAndOpacity();
+			}
+			Plain->SetColorAndOpacity(bSelected ? FSlateColor(TextColour) : Look->TextColour);
+		}
+	}
+
 	bTinted = bSelected;
 	TintedColour = Colour;
-	TintedRingWidth = RingWidth;
+	TintedTextColour = TextColour;
 }
 
 void FRammsSelectionTint::Reset(UUserWidget* Root)
 {
 	if (bTinted)
 	{
-		Apply(Root, false, FLinearColor::White, 0.0f);
+		Apply(Root, false, FLinearColor::White, FLinearColor::White);
 	}
 	Designed.Reset();
 }

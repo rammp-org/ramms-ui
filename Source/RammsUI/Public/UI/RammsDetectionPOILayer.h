@@ -160,7 +160,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Detection")
 	bool bFollowBridgeSelection = true;
 
-	/** Draw the selected POI in SelectedPOIColour (its dot filled, a ring round its label: FRammsSelectionTint). */
+	/**
+	 * Draw the selected POI as the selected 3D box's label is drawn: its dot and its label filled with
+	 * SelectedPOIColour, the label's text in SelectedPOITextColour (FRammsSelectionTint).
+	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Detection")
 	bool bHighlightSelectedPOI = true;
 
@@ -168,9 +171,9 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Detection", meta = (EditCondition = "bHighlightSelectedPOI"))
 	FLinearColor SelectedPOIColour = FLinearColor(FColor(255, 206, 64));
 
-	/** Width of the ring round the selected POI's label (Slate units). */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Detection", meta = (EditCondition = "bHighlightSelectedPOI", ClampMin = "0"))
-	float SelectedRingWidth = 3.0f;
+	/** The 3D labels' dark text (URammsDetectionWorldLabels::LabelTextColour). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Detection", meta = (EditCondition = "bHighlightSelectedPOI"))
+	FLinearColor SelectedPOITextColour = FLinearColor(0.04f, 0.05f, 0.04f, 1.0f);
 
 	/** A POI on this layer was tapped (its selection dispatcher fired). */
 	UPROPERTY(BlueprintAssignable, Category = "RAMMS|Detection")

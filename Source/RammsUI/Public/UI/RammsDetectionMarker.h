@@ -58,15 +58,15 @@ public:
 	bool bShowSelection = true;
 
 	/**
-	 * The selected marker's colour: its button's outline and fill, and a ring round its label (see
+	 * The selected marker's colour: its button's outline and fill, and its label's fill (see
 	 * FRammsSelectionTint). The selected 3D box's colour (ARammsDetectionWorldMarker::SelectedColour).
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Detection|Selection", meta = (EditCondition = "bShowSelection"))
 	FLinearColor SelectedColour = FLinearColor(FColor(255, 206, 64));
 
-	/** Width of the ring round the selected marker's label (Slate units). */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Detection|Selection", meta = (EditCondition = "bShowSelection", ClampMin = "0"))
-	float SelectedRingWidth = 3.0f;
+	/** The selected marker's label text, on SelectedColour: the 3D labels' dark text (URammsDetectionWorldLabels::LabelTextColour). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Detection|Selection", meta = (EditCondition = "bShowSelection"))
+	FLinearColor SelectedTextColour = FLinearColor(0.04f, 0.05f, 0.04f, 1.0f);
 
 	/** Opacity of the other markers while one is selected; 1 does not dim them. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Detection|Selection", meta = (EditCondition = "bShowSelection", ClampMin = "0", ClampMax = "1"))
