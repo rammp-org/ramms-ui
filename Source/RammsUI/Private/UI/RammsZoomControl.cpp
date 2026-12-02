@@ -152,7 +152,7 @@ void URammsZoomControl::NativeOnInitialized()
 	UBorder* Card = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("ZoomSliderCard"));
 	Card->SetBrush(CardBrush());
 	Card->SetPadding(FMargin(14.0f, 18.0f));
-	Card->SetVisibility(ESlateVisibility::Collapsed);
+	Card->SetVisibility(ESlateVisibility::Hidden);
 	SliderCard = Card;
 	UVerticalBox* CardColumn = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 	Card->SetContent(CardColumn);
@@ -569,7 +569,7 @@ void URammsZoomControl::SetSliderOpen(bool bOpen)
 	bSliderOpen = bOpen && bButtonShown;
 	if (SliderCard)
 	{
-		SliderCard->SetVisibility(bSliderOpen ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+		SliderCard->SetVisibility(bSliderOpen ? ESlateVisibility::Visible : ESlateVisibility::Hidden);
 	}
 	if (bSliderOpen)
 	{
