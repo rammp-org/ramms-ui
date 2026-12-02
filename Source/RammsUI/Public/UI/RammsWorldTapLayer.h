@@ -192,8 +192,14 @@ private:
 	void TrackBackgroundPress(const FPointerEvent& PointerEvent);
 	void EndBackgroundPress(const FPointerEvent& PointerEvent);
 
-	/** Click the HUD's background button, as a tap on the scene does. */
-	void ClickBackground();
+	/** Click the HUD's background button, as a tap on the scene does, and with bTapOff send a deselect. */
+	void ClickBackground(bool bTapOff);
+
+	/** A touch or the left mouse button: the presses that tap. */
+	static bool IsTapPointer(const FPointerEvent& PointerEvent);
+
+	/** Follow this press as one that is a tap off if it ends as a tap. */
+	void ArmSurfacePress(const FPointerEvent& PointerEvent);
 
 	/** Send the deselect a tap off means, if the settings allow it. */
 	void PostTapOff();

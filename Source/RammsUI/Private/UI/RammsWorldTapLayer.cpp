@@ -185,8 +185,8 @@ void URammsWorldTapLayer::EndBackgroundPress(const FPointerEvent& PointerEvent)
 	{
 		return;
 	}
+	TrackBackgroundPress(PointerEvent); // the release's own position counts: before the pointer is cleared
 	PendingPointer = INDEX_NONE;
-	TrackBackgroundPress(PointerEvent);
 
 	// The slop is in Slate units; the event's positions are desktop pixels.
 	const bool bTap = PendingTravel <= BackgroundTapSlop * PointerScale() && FPlatformTime::Seconds() - PendingTime <= BackgroundTapSeconds;
@@ -196,42 +196,66 @@ void URammsWorldTapLayer::EndBackgroundPress(const FPointerEvent& PointerEvent)
 	}
 	if (!IsZoomGestureOn())
 	{
-		ClickBackground();
+		ClickBackground(true);
 		return;
 	}
 	// It may be the first tap of a double-tap: remember it, and click only once no second press came.
 	LastSceneTapTime = FPlatformTime::Seconds();
 	LastSceneTapPosition = PointerEvent.GetScreenSpacePosition();
 	bLastSceneTapTouch = bPendingTouch;
+	// What the bridge had posted by this tap: a tap on an object or a button in the wait comes after
+	// it, and its deselect then would undo that object's tap. The background click still happens.
+	const URammsBridgeSubsystem* Bridge = GEngine ? GEngine->GetEngineSubsystem<URammsBridgeSubsystem>() : nullptr;
+	const int32					 PostedBefore = Bridge ? Bridge->GetLatestSequence() : 0;
 	if (UWorld* World = GetWorld())
 	{
-		World->GetTimerManager().SetTimer(DelayedBackgroundClick, FTimerDelegate::CreateWeakLambda(this, [this]() { ClickBackground(); }),
+		World->GetTimerManager().SetTimer(DelayedBackgroundClick, FTimerDelegate::CreateWeakLambda(this, [this, PostedBefore]() {
+			const URammsBridgeSubsystem* Now = GEngine ? GEngine->GetEngineSubsystem<URammsBridgeSubsystem>() : nullptr;
+			ClickBackground(!Now || Now->GetLatestSequence() == PostedBefore);
+		}),
 			DoubleTapSeconds, false);
 	}
 	else
 	{
-		ClickBackground();
+		ClickBackground(true);
 	}
 }
 
-void URammsWorldTapLayer::ClickBackground()
+void URammsWorldTapLayer::ClickBackground(bool bTapOff)
 {
 	if (BackgroundButton.IsValid() && BackgroundButton->GetIsEnabled())
 	{
 		BackgroundButton->OnClicked.Broadcast();
 	}
-	PostTapOff(); // a tap on the scene that reached nothing tappable
+	if (bTapOff)
+	{
+		PostTapOff(); // a tap on the scene that reached nothing tappable
+	}
+}
+
+bool URammsWorldTapLayer::IsTapPointer(const FPointerEvent& PointerEvent)
+{
+	return PointerEvent.IsTouchEvent() || PointerEvent.GetEffectingButton() == EKeys::LeftMouseButton;
+}
+
+void URammsWorldTapLayer::ArmSurfacePress(const FPointerEvent& PointerEvent)
+{
+	SurfacePointer = static_cast<int32>(PointerEvent.GetPointerIndex());
+	bSurfaceTouch = PointerEvent.IsTouchEvent();
+	SurfaceStart = PointerEvent.GetScreenSpacePosition();
+	SurfaceTime = FPlatformTime::Seconds();
+	SurfaceTravel = 0.0f;
 }
 
 void URammsWorldTapLayer::BeginSurfacePress(const FPointerEvent& PointerEvent)
 {
+	if (!IsTapPointer(PointerEvent))
+	{
+		return; // a right or middle click is not a tap
+	}
 	if (IsTapOffSurfaceAt(PointerEvent.GetScreenSpacePosition()))
 	{
-		SurfacePointer = static_cast<int32>(PointerEvent.GetPointerIndex());
-		bSurfaceTouch = PointerEvent.IsTouchEvent();
-		SurfaceStart = PointerEvent.GetScreenSpacePosition();
-		SurfaceTime = FPlatformTime::Seconds();
-		SurfaceTravel = 0.0f;
+		ArmSurfacePress(PointerEvent);
 	}
 	else if (static_cast<int32>(PointerEvent.GetPointerIndex()) == SurfacePointer && PointerEvent.IsTouchEvent() == bSurfaceTouch)
 	{
@@ -249,12 +273,13 @@ void URammsWorldTapLayer::TrackSurfacePress(const FPointerEvent& PointerEvent)
 
 void URammsWorldTapLayer::EndSurfacePress(const FPointerEvent& PointerEvent)
 {
-	if (static_cast<int32>(PointerEvent.GetPointerIndex()) != SurfacePointer || PointerEvent.IsTouchEvent() != bSurfaceTouch)
+	if (!IsTapPointer(PointerEvent) || static_cast<int32>(PointerEvent.GetPointerIndex()) != SurfacePointer
+		|| PointerEvent.IsTouchEvent() != bSurfaceTouch)
 	{
 		return;
 	}
+	TrackSurfacePress(PointerEvent); // the release's own position counts: before the pointer is cleared
 	SurfacePointer = INDEX_NONE;
-	TrackSurfacePress(PointerEvent);
 	// The same test as a tap on the scene: a drag or a long press is not a tap.
 	if (SurfaceTravel <= BackgroundTapSlop * PointerScale() && FPlatformTime::Seconds() - SurfaceTime <= BackgroundTapSeconds)
 	{
@@ -311,7 +336,7 @@ bool URammsWorldTapLayer::IsTapOffSurfaceAt(FVector2D ScreenPosition) const
 
 void URammsWorldTapLayer::PostTapOff()
 {
-	if (!bTapOffToDeselect || !URammsUserSettings::Get()->bTapOffToDeselect)
+	if (!bTapsEnabled || !bTapOffToDeselect || !URammsUserSettings::Get()->bTapOffToDeselect)
 	{
 		return;
 	}
@@ -564,6 +589,12 @@ FReply URammsWorldTapLayer::NativeOnMouseButtonDown(const FGeometry& InGeometry,
 			return Reply;
 		}
 	}
+	// Nothing took it (bPassPressesToScene off, or the scene left it): it bubbles up to the background
+	// button, which clicks for it, and is a tap off if it ends as a tap.
+	if (bTapsEnabled && IsTapPointer(InMouseEvent))
+	{
+		ArmSurfacePress(InMouseEvent);
+	}
 	return Super::NativeOnMouseButtonDown(InGeometry, InMouseEvent);
 }
 
@@ -583,6 +614,10 @@ FReply URammsWorldTapLayer::NativeOnTouchStarted(const FGeometry& InGeometry, co
 	if (Reply.IsEventHandled())
 	{
 		return Reply;
+	}
+	if (bTapsEnabled)
+	{
+		ArmSurfacePress(InTouchEvent); // as for the mouse above
 	}
 	return Super::NativeOnTouchStarted(InGeometry, InTouchEvent);
 }
