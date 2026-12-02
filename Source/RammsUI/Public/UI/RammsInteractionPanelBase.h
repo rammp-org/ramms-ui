@@ -73,6 +73,14 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Ramms Bridge|Panel")
 	float GetButtonAreaWidth() const { return LaidOutWidth; }
 
+	/**
+	 * Whether the panel is on screen now: drawn within the last few frames and not faded out. Its
+	 * rectangle (GetPaintSpaceGeometry) is then where it is drawn, entrance animation included. The
+	 * zoom button (URammsZoomControl) keeps clear of it.
+	 */
+	UFUNCTION(BlueprintPure, Category = "Ramms Bridge|Panel")
+	bool IsShowing() const;
+
 	/** How often the title or the message text has been set. */
 	UFUNCTION(BlueprintPure, Category = "Ramms Bridge|Panel")
 	int32 GetTextUpdates() const { return TextUpdates; }
@@ -196,6 +204,9 @@ private:
 	TObjectPtr<UVerticalBox> ButtonRows;
 	TArray<int32>			 RowSizes;
 	float					 LaidOutWidth = 0.0f;
+
+	/** When the panel last ticked: a widget ticks only while it is drawn. */
+	double LastTickSeconds = -1.0;
 
 	int32 ButtonsCreated = 0;
 	int32 TextUpdates = 0;

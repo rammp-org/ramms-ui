@@ -475,9 +475,18 @@ void URammsInteractionPanelBase::SetProgressPercent(float Fraction)
 	}
 }
 
+bool URammsInteractionPanelBase::IsShowing() const
+{
+	// A widget whose ancestor is collapsed keeps its last geometry but stops ticking: a tick in the
+	// last quarter second means it is being drawn.
+	return IsVisible() && GetRenderOpacity() > 0.05f && LastTickSeconds >= 0.0
+		&& FPlatformTime::Seconds() - LastTickSeconds < 0.25;
+}
+
 void URammsInteractionPanelBase::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 {
 	Super::NativeTick(MyGeometry, InDeltaTime);
+	LastTickSeconds = FPlatformTime::Seconds();
 	// Once the area has a size (or it changes: the interface size setting, a rotation) the rows are
 	// chosen again. Only a different choice moves a button.
 	if (Buttons.Num() == 0)
