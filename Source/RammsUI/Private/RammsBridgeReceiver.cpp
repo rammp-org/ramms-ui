@@ -3,8 +3,12 @@
 #include "RammsBridgeReceiver.h"
 #include "RammsBridgeSubsystem.h"
 
+#include "AssetRegistry/AssetData.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
+#include "IRemoteControlModule.h"
+#include "RemoteControlEntity.h"
+#include "RemoteControlPreset.h"
 
 ARammsBridgeReceiver::ARammsBridgeReceiver()
 {
@@ -94,6 +98,53 @@ void ARammsBridgeReceiver::BeginPlay()
 		Bridge->OnUIEventsJsonChanged.AddUniqueDynamic(this, &ARammsBridgeReceiver::HandleUIEventsJsonChanged);
 		UIEventsJson = Bridge->GetUIEventsJson();
 	}
+	KeepPresetsLoaded();
+}
+
+void ARammsBridgeReceiver::KeepPresetsLoaded()
+{
+	KeptPresets.Reset();
+	if (!FModuleManager::Get().IsModuleLoaded(TEXT("RemoteControl")))
+	{
+		return;
+	}
+	TArray<FAssetData> Assets;
+	IRemoteControlModule::Get().GetPresetAssets(Assets, /*bIncludeTransient*/ false);
+
+	TArray<URemoteControlPreset*> Loaded;
+	for (const FAssetData& Asset : Assets)
+	{
+		URemoteControlPreset* Preset = Cast<URemoteControlPreset>(Asset.GetAsset());
+		if (!Preset)
+		{
+			continue;
+		}
+		Loaded.Add(Preset);
+		for (const TWeakPtr<FRemoteControlEntity>& Weak : Preset->GetExposedEntities<FRemoteControlEntity>())
+		{
+			const TSharedPtr<FRemoteControlEntity> Entity = Weak.Pin();
+			if (Entity && Entity->GetBoundObjects().Contains(this))
+			{
+				KeptPresets.Add(Preset);
+				break;
+			}
+		}
+	}
+	// Bindings that do not resolve here (a renamed level, PIE's copy of the editor's world) still
+	// deserve their presets: a preset kept for nothing costs a little memory, a preset freed costs
+	// every notification after it.
+	const bool bAll = KeptPresets.IsEmpty();
+	if (bAll)
+	{
+		KeptPresets.Append(Loaded);
+	}
+	FString Names;
+	for (const URemoteControlPreset* Preset : KeptPresets)
+	{
+		Names += (Names.IsEmpty() ? TEXT("") : TEXT(", ")) + Preset->GetName();
+	}
+	UE_LOG(LogTemp, Log, TEXT("[Bridge] Receiver keeps %d of %d Remote Control preset(s) loaded%s: %s"), KeptPresets.Num(), Loaded.Num(),
+		bAll ? TEXT(" (none found binding it, so all of them)") : TEXT(""), *Names);
 }
 
 void ARammsBridgeReceiver::EndPlay(const EEndPlayReason::Type EndPlayReason)
@@ -102,6 +153,7 @@ void ARammsBridgeReceiver::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	{
 		Bridge->OnUIEventsJsonChanged.RemoveDynamic(this, &ARammsBridgeReceiver::HandleUIEventsJsonChanged);
 	}
+	KeptPresets.Reset();
 
 	Super::EndPlay(EndPlayReason);
 }

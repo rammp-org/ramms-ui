@@ -53,7 +53,8 @@ public class RammsUI : ModuleRules
 				"JsonUtilities", // FJsonObjectConverter used by RammsJsonLibrary
 				"Sockets",       // URammsSettingsPanel shows the device's IP addresses
 				"EngineSettings", // UGeneralProjectSettings: the version URammsSettingsPanel shows
-				"HTTPServer"      // FHttpServerRequest: RammsConnectionStatus counts Remote Control's requests
+				"HTTPServer",     // FHttpServerRequest: RammsConnectionStatus counts Remote Control's requests
+				"RemoteControl"   // ARammsBridgeReceiver keeps the presets that bind it loaded (no platform allow list, unlike WebRemoteControl)
 			}
 			);
 
