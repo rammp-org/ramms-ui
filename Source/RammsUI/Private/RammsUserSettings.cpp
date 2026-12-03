@@ -26,6 +26,8 @@ void URammsUserSettings::ResetToDefaults()
 	PGMMaxEdgeStretchCM = -1.0f;
 	PGMMinDepthCM = -1.0f;
 	PGMMaxDepthCM = -1.0f;
+	PGMDecimation = -1;
+	bDepthViewLighting = false;
 	PointSizeCM = 2.0f;
 	PointDecimation = 2;
 	PointColorMode = ERammsPointColorMode::Camera;

@@ -30,11 +30,10 @@ float RammsPC_DepthAt(float2 UV, Texture2D DepthTex, float2 DepthImageSize, floa
 	out float2 PixelXY)
 {
 	// An exact texel: no filtering between a near and a far pixel, which would put points in the air.
-	int2 Texel = clamp(int2(floor(UV * DepthImageSize)), int2(0, 0), int2(DepthImageSize) - 1);
+	int2 Texel = RammsPGM_Texel(UV, DepthImageSize);
 	PixelXY = float2(Texel);
-	float DepthCM = DepthTex.Load(int3(Texel, 0)).r * DepthUnnorm * DepthConfig.x;
-	// No return (0) is never a point, even with the nearest depth at 0.
-	return (DepthCM <= 0.0 || DepthCM < DepthConfig.y || DepthCM > DepthConfig.z) ? -1.0 : DepthCM;
+	float DepthCM = RammsPGM_LoadDepthCM(DepthTex, Texel, DepthUnnorm, DepthConfig.x);
+	return RammsPGM_IsValidDepth(DepthCM, DepthConfig) ? DepthCM : -1.0;
 }
 
 // ── World Position Offset (vertex shader) ───────────────────────────

@@ -309,6 +309,19 @@ void URammsSettingsPanel::BuildContent(UVerticalBox* Sections)
 		MeshOnlyRows.Append(AddRow(Section, LOCTEXT("PGMStretchTitle", "3D edge limit"),
 			LOCTEXT("PGMStretchDesc", "Drops 3D surfaces stretched across a jump in depth, such as an object's edge against what is behind it. Lower drops more of them and leaves more gaps. Applies when you let go."),
 			PGMStretchControl, true));
+
+		PGMDetailControl = WidgetTree->ConstructWidget<URammsSettingsSegmented>(URammsSettingsSegmented::StaticClass());
+		// Index + 1 is the decimation, as for the point density.
+		PGMDetailControl->SetOptions({ LOCTEXT("DetailFull", "Full"), LOCTEXT("DetailHigh", "High"), LOCTEXT("DetailMedium", "Medium"), LOCTEXT("DetailLow", "Low") });
+		PGMDetailControl->OnSelectionChanged.AddWeakLambda(this, [this](int32 Index) {
+			if (URammsSettingsSubsystem* Settings = URammsSettingsSubsystem::Get(this))
+			{
+				Settings->SetPGMDecimation(Index + 1);
+			}
+		});
+		MeshOnlyRows.Append(AddRow(Section, LOCTEXT("PGMDetailTitle", "3D detail"),
+			LOCTEXT("PGMDetailDesc", "How many of the depth camera's pixels the 3D surface is built from. Full shows the most detail and is the most work for the device; High is a quarter of it."),
+			PGMDetailControl, true));
 		PGMRows.Append(MeshOnlyRows);
 		PGMMinDepthControl = MakePGMSlider(URammsUserSettings::GetPGMMinDepthSteps(), [](URammsSettingsSubsystem* Settings, float CM) { Settings->SetPGMMinDepth(CM); });
 		PGMRows.Append(AddRow(Section, LOCTEXT("PGMMinTitle", "3D nearest depth"),
@@ -316,6 +329,16 @@ void URammsSettingsPanel::BuildContent(UVerticalBox* Sections)
 		PGMMaxDepthControl = MakePGMSlider(URammsUserSettings::GetPGMMaxDepthSteps(), [](URammsSettingsSubsystem* Settings, float CM) { Settings->SetPGMMaxDepth(CM); });
 		PGMRows.Append(AddRow(Section, LOCTEXT("PGMMaxTitle", "3D farthest depth"),
 			LOCTEXT("PGMMaxDesc", "The depth camera's view farther than this is left out."), PGMMaxDepthControl, true));
+
+		DepthLightingControl = WidgetTree->ConstructWidget<URammsSettingsSwitch>(URammsSettingsSwitch::StaticClass());
+		DepthLightingControl->OnChanged.AddWeakLambda(this, [this](bool bOn) {
+			if (URammsSettingsSubsystem* Settings = URammsSettingsSubsystem::Get(this))
+			{
+				Settings->SetDepthViewLighting(bOn);
+			}
+		});
+		PGMRows.Append(AddRow(Section, LOCTEXT("DepthLightingTitle", "3D lighting effects"),
+			LOCTEXT("DepthLightingDesc", "Let the 3D view cast shadows and show in reflections. Off is faster."), DepthLightingControl, false));
 
 		// The point cloud's look: only for "Point cloud".
 		PointSizeControl = MakePGMSlider(URammsUserSettings::GetPointSizeSteps(), [](URammsSettingsSubsystem* Settings, float CM) { Settings->SetPointSize(CM); });
@@ -869,6 +892,15 @@ void URammsSettingsPanel::SyncFromSettings(bool bInstant)
 		{
 			PGMMaxDepthControl->SetValue(MaxDepth);
 		}
+		if (PGMDetailControl)
+		{
+			const int32 Decimation = Subsystem->GetPGMDecimationInUse();
+			PGMDetailControl->SetSelectedIndex(Decimation >= 1 && Decimation <= 4 ? Decimation - 1 : INDEX_NONE);
+		}
+	}
+	if (DepthLightingControl)
+	{
+		DepthLightingControl->SetIsOn(Settings->bDepthViewLighting, bInstant);
 	}
 	if (PointSizeControl)
 	{

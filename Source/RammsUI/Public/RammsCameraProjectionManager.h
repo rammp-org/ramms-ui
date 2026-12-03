@@ -141,6 +141,11 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Projection|PGM|Point Cloud")
 	FRammsPointCloudStyle PointCloud;
 
+	/** Let the depth view (mesh or point cloud) cast shadows and show in ray tracing, reflection and
+	 *  sky captures and indirect lighting. Off is faster. See URammsCameraProjectorComponent. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Projection|PGM")
+	bool bDepthViewLighting = false;
+
 	// ── Blueprint API ──────────────────────────────────
 
 	/** Connect to a camera provider — starts listening for streams */
@@ -211,6 +216,10 @@ public:
 	/** Change how the point cloud looks. Propagates to all projectors. */
 	UFUNCTION(BlueprintCallable, Category = "Projection|PGM")
 	void SetPointCloudStyle(const FRammsPointCloudStyle& Style);
+
+	/** Turn the depth view's part in the scene's lighting on or off. Propagates to all projectors. */
+	UFUNCTION(BlueprintCallable, Category = "Projection|PGM")
+	void SetDepthViewLighting(bool bEnable);
 
 	/** Set decimation factor. Propagates to all projectors and rebuilds PGM grids. */
 	UFUNCTION(BlueprintCallable, Category = "Projection|PGM")

@@ -174,6 +174,12 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PGM|Point Cloud", meta = (EditCondition = "bEnablePGM"))
 	FRammsPointCloudStyle PointCloud;
 
+	/** Let the depth view (mesh or point cloud) take part in the scene's lighting: cast shadows, and
+	 *  show in ray tracing, reflection and sky captures and indirect / distance-field lighting. Off
+	 *  (the default) is faster: every such pass would run the depth view's vertex shader again. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PGM")
+	bool bDepthViewLighting = false;
+
 	/** The ID of the corresponding depth stream */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PGM")
 	FString DepthStreamID;
@@ -221,6 +227,17 @@ public:
 	/** Draw the depth view as a mesh or as a point cloud (at runtime). */
 	UFUNCTION(BlueprintCallable, Category = "PGM")
 	void SetDepthRenderStyle(ERammsDepthRenderStyle Style);
+
+	/** Turn the depth view's part in the scene's lighting on or off (at runtime); see bDepthViewLighting. */
+	UFUNCTION(BlueprintCallable, Category = "PGM")
+	void SetDepthViewLighting(bool bEnable);
+
+	/** A new pose for the colour stream (its own extrinsic): the projector moves to it. */
+	void SetColorStreamPose(const FTransform& WorldTransform);
+
+	/** A new pose on the linked depth stream: the projector moves to it while the colour stream has
+	 *  sent no pose of its own (some producers put the camera's pose on its depth frames only). */
+	void SetDepthStreamPose(const FTransform& WorldTransform);
 
 	/** Change how the point cloud looks (at runtime). */
 	UFUNCTION(BlueprintCallable, Category = "PGM")
@@ -273,7 +290,14 @@ private:
 	void UpdatePGM_CPU();
 
 	// GPU PGM path
-	void BuildPGMGrid(int32 GridW, int32 GridH);
+	void BuildPGMGrid(int32 GridW, int32 GridH, int32 Stride, int32 DepthW, int32 DepthH);
+
+	/** The depth view's lighting flags (bDepthViewLighting) and scene-capture hiding, on the mesh. */
+	void ApplyDepthViewFlags();
+
+	/** Where the colour stream sent no intrinsics or pose, take the linked depth stream's (scaled to
+	 *  the colour image): producers that put them on the depth frames only. */
+	void ApplyCalibrationFromDepth();
 	/** The point-cloud mesh: four vertices per point (UV0 the depth pixel's centre, UV1 the quad corner). */
 	void BuildPointGrid(int32 GridW, int32 GridH, int32 Stride, int32 DepthW, int32 DepthH);
 	bool IsPointCloud() const { return DepthRenderStyle == ERammsDepthRenderStyle::Points; }
@@ -307,6 +331,16 @@ private:
 	// size rebuilds it even when the decimated grid comes out the same size.
 	int32 LastGridSourceW = 0;
 	int32 LastGridSourceH = 0;
+
+	// What the streams sent: the colour stream's own intrinsics / pose, and the linked depth
+	// stream's, used where the colour stream has none (ApplyCalibrationFromDepth).
+	bool		  bColorHasIntrinsics = false;
+	bool		  bColorHasExtrinsic = false;
+	TArray<float> DepthStreamIntrinsics;
+	int32		  DepthStreamInfoWidth = 0;
+	int32		  DepthStreamInfoHeight = 0;
+	bool		  bDepthHasExtrinsic = false;
+	FTransform	  DepthStreamExtrinsic;
 
 	// CPU-side raw frame data for PGM (legacy CPU path only)
 	TArray<uint8> ColorRawData;

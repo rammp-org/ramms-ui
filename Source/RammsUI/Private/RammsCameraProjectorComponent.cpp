@@ -301,6 +301,8 @@ void URammsCameraProjectorComponent::EnsurePGMCreated()
 		ProcMeshComponent->SetMaterial(0, PGMMaterial);
 	}
 
+	ApplyDepthViewFlags();
+
 	UE_LOG(LogRammsPGM, Log, TEXT("EnsurePGMCreated: ProcMeshComponent created on '%s'"), *Owner->GetName());
 }
 
@@ -329,7 +331,7 @@ void URammsCameraProjectorComponent::MaybeUpdatePGM()
 
 // ── GPU PGM Path ──────────────────────────────────────────────────
 
-void URammsCameraProjectorComponent::BuildPGMGrid(int32 GridW, int32 GridH)
+void URammsCameraProjectorComponent::BuildPGMGrid(int32 GridW, int32 GridH, int32 Stride, int32 DepthW, int32 DepthH)
 {
 	EnsurePGMCreated();
 	if (!ProcMeshComponent)
@@ -354,8 +356,9 @@ void URammsCameraProjectorComponent::BuildPGMGrid(int32 GridW, int32 GridH)
 	{
 		for (int32 x = 0; x < GridW; ++x)
 		{
-			float U = static_cast<float>(x) / static_cast<float>(GridW - 1);
-			float V = static_cast<float>(y) / static_cast<float>(GridH - 1);
+			// The sampled depth pixel's centre (pixel x * Stride): the shader reads exactly that texel.
+			float U = (static_cast<float>(x * Stride) + 0.5f) / static_cast<float>(DepthW);
+			float V = (static_cast<float>(y * Stride) + 0.5f) / static_cast<float>(DepthH);
 
 			// Place vertices at origin — WPO will move them
 			Vertices.Add(FVector::ZeroVector);
@@ -390,7 +393,8 @@ void URammsCameraProjectorComponent::BuildPGMGrid(int32 GridW, int32 GridH)
 	// All real vertices are at origin (WPO moves them), which produces zero-size
 	// bounds and immediate frustum culling. These sentinels force a large bounding
 	// box so the mesh survives culling while WPO displaces the actual geometry.
-	float Extent = MaxDepthCM * 2.0f;
+	// Generous, not tied to MaxDepthCM: the farthest depth can be raised later without a rebuild.
+	float Extent = FMath::Max(MaxDepthCM, 2500.0f) * 2.0f;
 	Vertices.Add(FVector(-Extent, -Extent, -Extent));
 	Vertices.Add(FVector(Extent, Extent, Extent));
 	UV0.Add(FVector2D(0, 0));
@@ -454,7 +458,7 @@ void URammsCameraProjectorComponent::BuildPointGrid(int32 GridW, int32 GridH, in
 	}
 
 	// Two sentinels, referenced by no triangle, for bounds the WPO points stay inside (see BuildPGMGrid).
-	const float Extent = MaxDepthCM * 2.0f;
+	const float Extent = FMath::Max(MaxDepthCM, 2500.0f) * 2.0f;
 	Vertices[NumVerts] = FVector(-Extent, -Extent, -Extent);
 	Vertices[NumVerts + 1] = FVector(Extent, Extent, Extent);
 	UV0.Append({ FVector2D::ZeroVector, FVector2D::ZeroVector });
@@ -499,8 +503,9 @@ void URammsCameraProjectorComponent::UpdatePGMMaterialParams()
 		float ScaleY = static_cast<float>(DepthFrameHeight) / static_cast<float>(ImageHeight);
 		Fx *= ScaleX;
 		Fy *= ScaleY;
-		Cx *= ScaleX;
-		Cy *= ScaleY;
+		// Pixel centres: pixel x covers [x - 0.5, x + 0.5] in both images.
+		Cx = (Cx + 0.5f) * ScaleX - 0.5f;
+		Cy = (Cy + 0.5f) * ScaleY - 0.5f;
 	}
 
 	PGMMaterialInstance->SetVectorParameterValue(
@@ -557,17 +562,15 @@ void URammsCameraProjectorComponent::UpdatePGMMaterialParams()
 		FName("PointColorRange"),
 		FLinearColor(MinDepthCM, MaxDepthCM, OriginZ + PointCloud.HeightMinCM, OriginZ + PointCloud.HeightMaxCM));
 
-	// Grid step: UV distance between adjacent grid vertices = 1/(gridDim - 1)
-	int32 Stride = FMath::Max(1, Decimation);
-	int32 GridW = DepthFrameWidth / Stride;
-	int32 GridH = DepthFrameHeight / Stride;
-	if (GridW > 1 && GridH > 1)
+	// Grid step: the UV distance between neighbouring grid vertices, Stride pixels.
+	const int32 Stride = FMath::Max(1, IsPointCloud() ? PointCloud.Decimation : Decimation);
+	if (DepthFrameWidth > 0 && DepthFrameHeight > 0)
 	{
 		PGMMaterialInstance->SetVectorParameterValue(
 			FName("PGMGridStep"),
 			FLinearColor(
-				1.0f / static_cast<float>(GridW - 1),
-				1.0f / static_cast<float>(GridH - 1),
+				static_cast<float>(Stride) / static_cast<float>(DepthFrameWidth),
+				static_cast<float>(Stride) / static_cast<float>(DepthFrameHeight),
 				0.0f, 0.0f));
 	}
 }
@@ -600,7 +603,8 @@ void URammsCameraProjectorComponent::UpdatePGM_GPU()
 	// Sync check: skip if color/depth frames are too far apart in time
 	if (SyncThresholdMS > 0.0f && LastColorTimestamp > 0 && LastDepthTimestamp > 0)
 	{
-		double DeltaMS = FMath::Abs(static_cast<double>(LastColorTimestamp - LastDepthTimestamp)) / 1000.0;
+		// FDateTime ticks: 100 ns, so 10,000 to a millisecond.
+		double DeltaMS = FMath::Abs(static_cast<double>(LastColorTimestamp - LastDepthTimestamp)) / 10000.0;
 		if (DeltaMS > SyncThresholdMS)
 		{
 			UE_LOG(LogRammsPGM, Verbose,
@@ -682,7 +686,7 @@ void URammsCameraProjectorComponent::UpdatePGM_GPU()
 		}
 		else
 		{
-			BuildPGMGrid(GridW, GridH);
+			BuildPGMGrid(GridW, GridH, Stride, DepthW, DepthH);
 		}
 		LastGridDecimation = Stride;
 		LastGridStyle = DepthRenderStyle;
@@ -1174,7 +1178,8 @@ void URammsCameraProjectorComponent::SetIntrinsicsFromStreamInfo(const FRammsCam
 	ImageWidth = StreamInfo.Width;
 	ImageHeight = StreamInfo.Height;
 
-	if (StreamInfo.Intrinsics.Num() >= 4)
+	bColorHasIntrinsics = StreamInfo.Intrinsics.Num() >= 4;
+	if (bColorHasIntrinsics)
 	{
 		FocalLengthX = StreamInfo.Intrinsics[0];
 		FocalLengthY = StreamInfo.Intrinsics[1];
@@ -1183,14 +1188,17 @@ void URammsCameraProjectorComponent::SetIntrinsicsFromStreamInfo(const FRammsCam
 	}
 	else
 	{
-		// Fallback: assume ~90° FOV centered
-		PrincipalPointX = (float)ImageWidth * 0.5f;
-		PrincipalPointY = (float)ImageHeight * 0.5f;
-		FocalLengthX = PrincipalPointX;
-		FocalLengthY = PrincipalPointY;
+		// Fallback: ~90 deg horizontal FOV, centred, square pixels (one focal length for both axes:
+		// fx = W/2 and fy = H/2 would stretch the view vertically by W/H). Replaced by the depth
+		// stream's intrinsics when it has them (ApplyCalibrationFromDepth).
+		PrincipalPointX = (float)ImageWidth * 0.5f - 0.5f;
+		PrincipalPointY = (float)ImageHeight * 0.5f - 0.5f;
+		FocalLengthX = (float)ImageWidth * 0.5f;
+		FocalLengthY = FocalLengthX;
 	}
 
 	// Apply extrinsic if provided
+	bColorHasExtrinsic = StreamInfo.bHasExtrinsic;
 	if (StreamInfo.bHasExtrinsic)
 	{
 		SetCameraTransform(StreamInfo.Extrinsic);
@@ -1213,28 +1221,113 @@ void URammsCameraProjectorComponent::SetIntrinsicsFromStreamInfo(const FRammsCam
 		}
 	}
 
+	ApplyCalibrationFromDepth();
 	UpdateDecalSize();
 	UpdateMaterialParameters();
 }
 
 void URammsCameraProjectorComponent::ApplyDepthStreamFormat(const FRammsCameraStreamInfo& DepthStreamInfo)
 {
-	if (DepthStreamInfo.DepthFormat == ERammsDepthFormat::Unknown)
-		return;
-
-	DetectedDepthFormat = DepthStreamInfo.DepthFormat;
-	switch (DepthStreamInfo.DepthFormat)
+	// The depth stream's own calibration, for when the colour stream has none.
+	if (DepthStreamInfo.Intrinsics.Num() >= 4 && DepthStreamInfo.Width > 0 && DepthStreamInfo.Height > 0)
 	{
-		case ERammsDepthFormat::Uint16MM:
-			DepthScaleToCM = 0.1f; // mm → cm
-			break;
-		case ERammsDepthFormat::Float32CM:
-			DepthScaleToCM = 1.0f; // already cm
-			break;
-		default:
-			break;
+		DepthStreamIntrinsics = DepthStreamInfo.Intrinsics;
+		DepthStreamInfoWidth = DepthStreamInfo.Width;
+		DepthStreamInfoHeight = DepthStreamInfo.Height;
 	}
+	if (DepthStreamInfo.bHasExtrinsic)
+	{
+		bDepthHasExtrinsic = true;
+		DepthStreamExtrinsic = DepthStreamInfo.Extrinsic;
+	}
+
+	if (DepthStreamInfo.DepthFormat != ERammsDepthFormat::Unknown)
+	{
+		DetectedDepthFormat = DepthStreamInfo.DepthFormat;
+		switch (DepthStreamInfo.DepthFormat)
+		{
+			case ERammsDepthFormat::Uint16MM:
+				DepthScaleToCM = 0.1f; // mm → cm
+				break;
+			case ERammsDepthFormat::Float32CM:
+				DepthScaleToCM = 1.0f; // already cm
+				break;
+			default:
+				break;
+		}
+	}
+
+	ApplyCalibrationFromDepth();
 	RefreshMaterialParameters();
+}
+
+void URammsCameraProjectorComponent::ApplyCalibrationFromDepth()
+{
+	if (!bColorHasIntrinsics && DepthStreamIntrinsics.Num() >= 4 && DepthStreamInfoWidth > 0 && DepthStreamInfoHeight > 0)
+	{
+		// FocalLength* and PrincipalPoint* are in colour-image pixels; the depth stream's are in its
+		// own. The same view (depth aligned to colour), so scale by the sizes, pixel centres kept.
+		if (ImageWidth <= 0 || ImageHeight <= 0)
+		{
+			ImageWidth = DepthStreamInfoWidth;
+			ImageHeight = DepthStreamInfoHeight;
+		}
+		const float SX = static_cast<float>(ImageWidth) / static_cast<float>(DepthStreamInfoWidth);
+		const float SY = static_cast<float>(ImageHeight) / static_cast<float>(DepthStreamInfoHeight);
+		FocalLengthX = DepthStreamIntrinsics[0] * SX;
+		FocalLengthY = DepthStreamIntrinsics[1] * SY;
+		PrincipalPointX = (DepthStreamIntrinsics[2] + 0.5f) * SX - 0.5f;
+		PrincipalPointY = (DepthStreamIntrinsics[3] + 0.5f) * SY - 0.5f;
+		UE_LOG(LogRammsPGM, Log, TEXT("Projector '%s': no intrinsics on the colour stream; using the depth stream's (fx=%.1f fy=%.1f cx=%.1f cy=%.1f)"),
+			*GetName(), FocalLengthX, FocalLengthY, PrincipalPointX, PrincipalPointY);
+	}
+	if (!bColorHasExtrinsic && bDepthHasExtrinsic)
+	{
+		SetCameraTransform(DepthStreamExtrinsic);
+	}
+}
+
+void URammsCameraProjectorComponent::SetColorStreamPose(const FTransform& WorldTransform)
+{
+	bColorHasExtrinsic = true;
+	SetCameraTransform(WorldTransform);
+}
+
+void URammsCameraProjectorComponent::SetDepthStreamPose(const FTransform& WorldTransform)
+{
+	bDepthHasExtrinsic = true;
+	DepthStreamExtrinsic = WorldTransform;
+	if (!bColorHasExtrinsic)
+	{
+		SetCameraTransform(WorldTransform);
+	}
+}
+
+void URammsCameraProjectorComponent::SetDepthViewLighting(bool bEnable)
+{
+	bDepthViewLighting = bEnable;
+	ApplyDepthViewFlags();
+}
+
+void URammsCameraProjectorComponent::ApplyDepthViewFlags()
+{
+	if (!ProcMeshComponent)
+	{
+		return;
+	}
+	UProceduralMeshComponent* Mesh = ProcMeshComponent;
+	// Scene captures (the simulated robot cameras) are not made to see the depth view: it is the
+	// robot's own camera image put back into the scene.
+	Mesh->SetHiddenInSceneCapture(true);
+	// Unlit: the lighting it can take part in is others' -- its shadow, its place in reflections,
+	// ray tracing and indirect lighting. Each is another pass through its vertex shader.
+	Mesh->SetCastShadow(bDepthViewLighting);
+	Mesh->bVisibleInRayTracing = bDepthViewLighting;
+	Mesh->bVisibleInReflectionCaptures = bDepthViewLighting;
+	Mesh->bVisibleInRealTimeSkyCaptures = bDepthViewLighting;
+	Mesh->bAffectDynamicIndirectLighting = bDepthViewLighting;
+	Mesh->bAffectDistanceFieldLighting = bDepthViewLighting;
+	Mesh->MarkRenderStateDirty();
 }
 
 void URammsCameraProjectorComponent::SetCameraTransform(const FTransform& WorldTransform)
