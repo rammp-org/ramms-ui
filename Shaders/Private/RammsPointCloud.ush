@@ -25,7 +25,7 @@
 
 #include "/RammsUI/Private/RammsPGM.ush"
 
-// The depth (cm) at a pixel centre, or a negative value when it is outside [min, max].
+// The depth (cm) at a pixel centre, or a negative value when there is none or it is outside [min, max].
 float RammsPC_DepthAt(float2 UV, Texture2D DepthTex, float2 DepthImageSize, float4 DepthConfig, float DepthUnnorm,
 	out float2 PixelXY)
 {
@@ -33,7 +33,8 @@ float RammsPC_DepthAt(float2 UV, Texture2D DepthTex, float2 DepthImageSize, floa
 	int2 Texel = clamp(int2(floor(UV * DepthImageSize)), int2(0, 0), int2(DepthImageSize) - 1);
 	PixelXY = float2(Texel);
 	float DepthCM = DepthTex.Load(int3(Texel, 0)).r * DepthUnnorm * DepthConfig.x;
-	return (DepthCM < DepthConfig.y || DepthCM > DepthConfig.z) ? -1.0 : DepthCM;
+	// No return (0) is never a point, even with the nearest depth at 0.
+	return (DepthCM <= 0.0 || DepthCM < DepthConfig.y || DepthCM > DepthConfig.z) ? -1.0 : DepthCM;
 }
 
 // ── World Position Offset (vertex shader) ───────────────────────────

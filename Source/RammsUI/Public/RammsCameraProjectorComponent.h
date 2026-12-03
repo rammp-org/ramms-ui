@@ -277,6 +277,8 @@ private:
 	/** The point-cloud mesh: four vertices per point (UV0 the depth pixel's centre, UV1 the quad corner). */
 	void BuildPointGrid(int32 GridW, int32 GridH, int32 Stride, int32 DepthW, int32 DepthH);
 	bool IsPointCloud() const { return DepthRenderStyle == ERammsDepthRenderStyle::Points; }
+	/** Whether the depth view is drawn on the GPU (no CPU readback): the GPU mesh, and the point cloud always. */
+	bool UsesGPUPath() const { return bGPUAccelerated || IsPointCloud(); }
 	UMaterialInterface* GetDepthViewMaterial() const { return IsPointCloud() ? PointCloudMaterial.Get() : PGMMaterial.Get(); }
 	void UpdatePGM_GPU();
 	void UpdatePGMMaterialParams();
@@ -301,6 +303,10 @@ private:
 	int32 LastGridDepthW = 0;
 	int32 LastGridDepthH = 0;
 	ERammsDepthRenderStyle LastGridStyle = ERammsDepthRenderStyle::Mesh;
+	// The depth size the grid was built for: the point grid's UVs are pixel centres of it, so a new
+	// size rebuilds it even when the decimated grid comes out the same size.
+	int32 LastGridSourceW = 0;
+	int32 LastGridSourceH = 0;
 
 	// CPU-side raw frame data for PGM (legacy CPU path only)
 	TArray<uint8> ColorRawData;

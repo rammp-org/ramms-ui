@@ -309,7 +309,7 @@ void URammsCameraProjectorComponent::MaybeUpdatePGM()
 	if (!bEnablePGM)
 		return;
 
-	if (bGPUAccelerated || IsPointCloud())
+	if (UsesGPUPath())
 	{
 		// GPU path: only needs depth + color textures (no raw data). The point cloud has no CPU path.
 		if (CurrentDepthTexture && CurrentColorTexture)
@@ -673,7 +673,8 @@ void URammsCameraProjectorComponent::UpdatePGM_GPU()
 	EnsurePGMCreated();
 
 	// Rebuild grid mesh only if the style, decimation or resolution changed
-	if (Stride != LastGridDecimation || GridW != LastGridDepthW || GridH != LastGridDepthH || DepthRenderStyle != LastGridStyle)
+	if (Stride != LastGridDecimation || GridW != LastGridDepthW || GridH != LastGridDepthH || DepthRenderStyle != LastGridStyle
+		|| DepthW != LastGridSourceW || DepthH != LastGridSourceH)
 	{
 		if (IsPointCloud())
 		{
@@ -685,6 +686,8 @@ void URammsCameraProjectorComponent::UpdatePGM_GPU()
 		}
 		LastGridDecimation = Stride;
 		LastGridStyle = DepthRenderStyle;
+		LastGridSourceW = DepthW;
+		LastGridSourceH = DepthH;
 	}
 
 	// Create / update MID
@@ -1059,7 +1062,7 @@ void URammsCameraProjectorComponent::SetColorTexture(UTexture* Texture, int64 Ti
 	}
 
 	// CPU PGM path: GPU readback when no raw data was provided via SetColorTextureWithData
-	if (bEnablePGM && !bGPUAccelerated)
+	if (bEnablePGM && !UsesGPUPath())
 	{
 		ColorRawData.Reset();
 		if (!TryReadTextureToRawData(Texture, ColorRawData, ColorPixelFormat, ColorFrameWidth, ColorFrameHeight))
@@ -1067,7 +1070,7 @@ void URammsCameraProjectorComponent::SetColorTexture(UTexture* Texture, int64 Ti
 			UE_LOG(LogRammsPGM, Warning, TEXT("SetColorTexture: GPU readback failed for PGM"));
 		}
 	}
-	else if (bGPUAccelerated)
+	else if (UsesGPUPath())
 	{
 		// GPU path: just need texture dimensions for grid sizing
 		if (UTexture2D* Tex2D = Cast<UTexture2D>(Texture))
@@ -1121,7 +1124,7 @@ void URammsCameraProjectorComponent::SetDepthTexture(UTexture* Texture, int64 Ti
 	LastDepthTimestamp = Timestamp;
 
 	// CPU PGM path: GPU readback when no raw data was provided
-	if (bEnablePGM && !bGPUAccelerated)
+	if (bEnablePGM && !UsesGPUPath())
 	{
 		DepthRawData.Reset();
 		if (!TryReadTextureToRawData(Texture, DepthRawData, DepthPixelFormat, DepthFrameWidth, DepthFrameHeight))
@@ -1129,7 +1132,7 @@ void URammsCameraProjectorComponent::SetDepthTexture(UTexture* Texture, int64 Ti
 			UE_LOG(LogRammsPGM, Warning, TEXT("SetDepthTexture: GPU readback failed for PGM"));
 		}
 	}
-	else if (bGPUAccelerated)
+	else if (UsesGPUPath())
 	{
 		// GPU path: need texture dimensions and pixel format for grid sizing and unnormalization
 		if (UTexture2D* Tex2D = Cast<UTexture2D>(Texture))
