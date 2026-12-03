@@ -434,6 +434,18 @@ void URammsSettingsPanel::BuildContent(UVerticalBox* Sections)
 	// ── Camera overlay
 	{
 		UVerticalBox* Section = AddSection(Sections, LOCTEXT("OverlaySection", "Camera overlay"));
+		OverlayFitControl = WidgetTree->ConstructWidget<URammsSettingsSegmented>(URammsSettingsSegmented::StaticClass());
+		// In ERammsCameraOverlayFit's order.
+		OverlayFitControl->SetOptions({ LOCTEXT("OverlayFill", "Fill"), LOCTEXT("OverlayFit", "Fit") });
+		OverlayFitControl->OnSelectionChanged.AddWeakLambda(this, [this](int32 Index) {
+			if (URammsSettingsSubsystem* Settings = URammsSettingsSubsystem::Get(this))
+			{
+				Settings->SetCameraOverlayFit(static_cast<ERammsCameraOverlayFit>(Index));
+			}
+		});
+		AddRow(Section, LOCTEXT("OverlayFitTitle", "Image"),
+			LOCTEXT("OverlayFitDesc", "Fill: the image fills a square frame, its sides cut off. Fit: the whole image, the frame taking its shape."), OverlayFitControl, true);
+
 		RobotOverlayControl = WidgetTree->ConstructWidget<URammsSettingsSwitch>(URammsSettingsSwitch::StaticClass());
 		RobotOverlayControl->OnChanged.AddWeakLambda(this, [this](bool bOn) {
 			if (URammsSettingsSubsystem* Settings = URammsSettingsSubsystem::Get(this))
@@ -943,6 +955,10 @@ void URammsSettingsPanel::SyncFromSettings(bool bInstant)
 	if (TapOffControl)
 	{
 		TapOffControl->SetIsOn(Settings->bTapOffToDeselect, bInstant);
+	}
+	if (OverlayFitControl)
+	{
+		OverlayFitControl->SetSelectedIndex(static_cast<int32>(Settings->CameraOverlayFit));
 	}
 	if (RobotOverlayControl)
 	{

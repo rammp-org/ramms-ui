@@ -31,6 +31,17 @@ enum class ERammsProjectionMethod : uint8
 	PointCloud UMETA(DisplayName = "Point cloud"),
 };
 
+/** How the camera overlay shows its image. */
+UENUM(BlueprintType)
+enum class ERammsCameraOverlayFit : uint8
+{
+	/** The image fills a square frame: the sides of a wide image are cut off. */
+	Fill UMETA(DisplayName = "Fill"),
+	/** The whole image, with no borders: the frame takes the image's shape, as wide as the overlay
+	 *  (or, where that would be too tall, as large as fits). */
+	Fit UMETA(DisplayName = "Fit"),
+};
+
 UCLASS(Config = GameUserSettings, BlueprintType)
 class RAMMSUI_API URammsUserSettings : public UObject
 {
@@ -157,6 +168,10 @@ public:
 	 */
 	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Camera Overlay")
 	bool bRobotControlsCameraOverlay = false;
+
+	/** Fill (the square frame, as before) or Fit (the whole image; see URammsCameraOverlayPortal). */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Camera Overlay")
+	ERammsCameraOverlayFit CameraOverlayFit = ERammsCameraOverlayFit::Fill;
 
 	// ── Zoom ────────────────────────────────────────────
 
