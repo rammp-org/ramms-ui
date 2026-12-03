@@ -148,6 +148,16 @@ public:
 	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Selection")
 	bool bTapOffToDeselect = true;
 
+	// ── Camera overlay ──────────────────────────────────
+
+	/**
+	 * The robot controls the camera overlay: a tap outside it doesn't close it, so only the robot
+	 * (CloseCameraFeed) or the camera button does. Off: a tap outside closes it too. Either way the
+	 * camera button opens and closes it. See URammsCameraOverlayLibrary.
+	 */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Camera Overlay")
+	bool bRobotControlsCameraOverlay = false;
+
 	// ── Zoom ────────────────────────────────────────────
 
 	/**

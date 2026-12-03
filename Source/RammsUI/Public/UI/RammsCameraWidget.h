@@ -341,6 +341,16 @@ protected:
 	bool bReceiveBridgeDetections = false;
 
 	/**
+	 * A tap on the image that no marker takes sends object_tapped with an empty instance_id, this
+	 * camera's stream_id, and where on the frame it landed (tap_point, image_size: as a marker tap
+	 * does; see URammsBridgeSubsystem::PostObjectTappedOnImage). The press is the image's, so it
+	 * doesn't reach what is behind the camera (a tap-outside button). Needs the detection overlay
+	 * (bShowDetectionOverlay), which maps the screen to the frame, and a frame.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Detection|Bridge")
+	bool bPostImageTaps = true;
+
+	/**
 	 * Which of the bridge's objects are this camera's: an object's "source", or the push's "stream_id"
 	 * when the object has none, must be one of these (case-insensitive). Include "" for objects with
 	 * neither. Empty: StreamID and DataStreamID.
@@ -367,6 +377,25 @@ protected:
 	/** Is currently being dragged */
 	UPROPERTY(Transient)
 	bool bIsDragging = false;
+
+	/** An image press in progress (bPostImageTaps): where and when it started. */
+	bool	  bImagePress = false;
+	FVector2D ImagePressStart = FVector2D::ZeroVector;
+	double	  ImagePressTime = 0.0;
+	float	  ImagePressTravel = 0.0f;
+	int32	  ImageTapsPosted = 0;
+	/** The pointer of the image press (a finger's index, or the mouse's). */
+	int32	  ImagePressPointer = INDEX_NONE;
+	bool	  bImagePressTouch = false;
+
+	/** Start an image press if this pointer is down on the image; true if it did. */
+	bool BeginImagePress(const FPointerEvent& PointerEvent);
+
+	/** End this pointer's image press, sending the tap if it was one; true if it was this camera's press. */
+	bool EndImagePress(const FGeometry& InGeometry, const FPointerEvent& PointerEvent);
+
+	/** Send the image tap for a press that started here (see bPostImageTaps). */
+	void PostImageTap(FVector2D ScreenPosition);
 
 	/** Drag start position (screen space) */
 	FVector2D DragStartMousePos;
@@ -790,9 +819,19 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Camera|Detection")
 	bool IsBridgeDetectionSource(const FString& Source) const;
 
-	/** Use another stream set (see StreamSet), restarting the streams. */
+	/** Use another stream set (see StreamSet), restarting the streams. With bReceiveBridgeDetections,
+	 *  the bridge's last push is applied again at once, so the new camera's objects don't wait for the next. */
 	UFUNCTION(BlueprintCallable, Category = "Camera|Streams")
 	void SetStreamSet(ERammsCameraStreamSet NewStreamSet);
+
+	/** Whether a press at this screen position would be an image tap (bPostImageTaps): on the frame
+	 *  itself, not its letterbox, with a frame to measure it by. */
+	UFUNCTION(BlueprintPure, Category = "Camera|Detection")
+	bool IsImageTapAt(FVector2D ScreenPosition) const;
+
+	/** How many image taps this camera has sent (for tests). */
+	UFUNCTION(BlueprintPure, Category = "Camera|Detection")
+	int32 GetImageTapsPosted() const { return ImageTapsPosted; }
 
 	UFUNCTION(BlueprintPure, Category = "Camera|Streams")
 	ERammsCameraStreamSet GetStreamSet() const { return StreamSet; }
@@ -820,6 +859,10 @@ protected:
 	virtual FReply NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
 	virtual FReply NativeOnMouseButtonUp(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
 	virtual FReply NativeOnMouseMove(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
+	// A finger on the image: an image tap too (bPostImageTaps)
+	virtual FReply NativeOnTouchStarted(const FGeometry& InGeometry, const FPointerEvent& InTouchEvent) override;
+	virtual FReply NativeOnTouchMoved(const FGeometry& InGeometry, const FPointerEvent& InTouchEvent) override;
+	virtual FReply NativeOnTouchEnded(const FGeometry& InGeometry, const FPointerEvent& InTouchEvent) override;
 
 protected:
 	UFUNCTION()

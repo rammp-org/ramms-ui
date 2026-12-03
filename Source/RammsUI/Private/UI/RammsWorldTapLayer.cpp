@@ -327,6 +327,12 @@ bool URammsWorldTapLayer::IsTapOffSurfaceAt(FVector2D ScreenPosition) const
 		}
 		if (const UUserWidget* Pressed = UserWidgetOf(Widget))
 		{
+			// A camera that reports taps on its image itself (with the point on the frame) sends its
+			// own object_tapped for this press: a tap-off here would send a second one.
+			if (const URammsCameraWidget* Camera = Cast<URammsCameraWidget>(Pressed); Camera && Camera->IsImageTapAt(ScreenPosition))
+			{
+				return false;
+			}
 			// A camera image (the scene camera, the portal's overlay camera) or the gaps on one. Not
 			// this layer: a press on it is a press on the scene, which ClickBackground answers once it
 			// knows it was a tap. Nor the HUD's own widgets, the engine panel or the top bar.

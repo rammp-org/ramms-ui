@@ -234,9 +234,25 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Ramms Bridge|Inbound")
 	void SetCameraFeedOpen(bool bOpen);
 
-	/** Last state the bridge asked for. Lets a widget created later start in the right state. */
+	/**
+	 * SetCameraFeedOpen for the operator's own request (the camera button, a tap outside the
+	 * overlay; see URammsCameraOverlayLibrary): the same state and OnCameraFeedRequested, marked as
+	 * the user's (IsCameraFeedRequestFromUser), so a listener can tell it from the robot's.
+	 */
+	void SetCameraFeedOpenByUser(bool bOpen);
+
+	/** Last state asked for, by the robot or the user. Lets a widget created later start in the right state. */
 	UFUNCTION(BlueprintPure, Category = "Ramms Bridge|Inbound")
 	bool IsCameraFeedOpen() const { return bCameraFeedOpen; }
+
+	/** Whether the last open / close came from the user (SetCameraFeedOpenByUser) rather than the robot. */
+	UFUNCTION(BlueprintPure, Category = "Ramms Bridge|Inbound")
+	bool IsCameraFeedRequestFromUser() const { return bCameraFeedRequestFromUser; }
+
+	/** The last detected-objects push, as it came (empty before the first): lets a camera that changes
+	 *  stream show the objects it now has without waiting for the next push. */
+	UFUNCTION(BlueprintPure, Category = "Ramms Bridge|Inbound")
+	const FString& GetLastDetectedObjectsJson() const { return LastDetectedObjectsJson; }
 
 	// ── Outbound (UE -> bridge) ───────────────────────────────────────
 
@@ -303,6 +319,7 @@ private:
 
 	TArray<FBufferedEvent>		RecentEvents;
 	FRammsBridgeDetectedObjects LastDetectedObjects;
+	FString						LastDetectedObjectsJson;
 
 	/** The panel before the one being broadcast, and what comparing their identities said. */
 	FString LastPanelJson;
@@ -314,6 +331,7 @@ private:
 	FString CurrentUIEventsJson = TEXT("{\"latest_seq\":0,\"events\":[]}");
 	int32	Sequence = 0;
 	bool	bCameraFeedOpen = false;
+	bool	bCameraFeedRequestFromUser = false;
 
 	static constexpr int32 MaxRecentEvents = 16;
 };

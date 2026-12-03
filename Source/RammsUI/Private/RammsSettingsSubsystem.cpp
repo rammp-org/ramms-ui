@@ -532,6 +532,13 @@ void URammsSettingsSubsystem::SetTapOffToDeselect(bool bEnable)
 	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, bTapOffToDeselect));
 }
 
+void URammsSettingsSubsystem::SetRobotControlsCameraOverlay(bool bEnable)
+{
+	// Nothing to push: URammsCameraOverlayLibrary reads it as each tap outside the overlay lands.
+	URammsUserSettings::Get()->bRobotControlsCameraOverlay = bEnable;
+	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, bRobotControlsCameraOverlay));
+}
+
 void URammsSettingsSubsystem::ResetToDefaults()
 {
 	URammsUserSettings::Get()->ResetToDefaults();
@@ -985,4 +992,5 @@ void URammsSettingsSubsystem::MirrorToPropertyStore()
 	UI->SetPropertyAsBool(TEXT("Settings.ShowZoomButton"), Settings->bShowZoomButton);
 	UI->SetPropertyAsBool(TEXT("Settings.DoubleTapDragZoom"), Settings->bDoubleTapDragZoom);
 	UI->SetPropertyAsBool(TEXT("Settings.TapOffToDeselect"), Settings->bTapOffToDeselect);
+	UI->SetPropertyAsBool(TEXT("Settings.RobotControlsCameraOverlay"), Settings->bRobotControlsCameraOverlay);
 }
