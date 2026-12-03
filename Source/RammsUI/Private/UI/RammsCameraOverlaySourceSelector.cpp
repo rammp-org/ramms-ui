@@ -72,6 +72,17 @@ void URammsCameraOverlaySourceSelector::NativeDestruct()
 	Super::NativeDestruct();
 }
 
+FReply URammsCameraOverlaySourceSelector::NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
+{
+	// Its options take their own presses first; what is left (the backing) stops here.
+	return FReply::Handled();
+}
+
+FReply URammsCameraOverlaySourceSelector::NativeOnTouchStarted(const FGeometry& InGeometry, const FPointerEvent& InTouchEvent)
+{
+	return FReply::Handled();
+}
+
 void URammsCameraOverlaySourceSelector::FindCamera()
 {
 	if (Camera.IsValid())

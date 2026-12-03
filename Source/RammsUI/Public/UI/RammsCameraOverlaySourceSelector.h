@@ -1,6 +1,6 @@
 // RammsCameraOverlaySourceSelector.h
 //
-// The choice at the top of the camera overlay: what the overlay's camera shows, the robot's view
+// The choice above the camera overlay's image: what the overlay's camera shows, the robot's view
 // (Ramms Camera Streams' engine overlay set: its image and the objects the robot gave it) or the
 // scene camera (the scene set: the scene image and its objects). It switches the camera widget of
 // the user widget it is placed in (the first URammsCameraWidget in that widget's tree) with
@@ -9,6 +9,9 @@
 // When the robot opens the overlay (the bridge's OpenCameraFeed), it goes back to the robot's view:
 // the robot opens it to show something on that image. The user's own opens (the camera button)
 // keep the last choice.
+//
+// A press on it (its backing included) is its own: it never reaches the tap-outside button behind
+// the overlay, so a near miss on an option doesn't close the overlay.
 
 #pragma once
 
@@ -27,7 +30,7 @@ class RAMMSUI_API URammsCameraOverlaySourceSelector : public UUserWidget
 	GENERATED_BODY()
 
 public:
-	/** The choice's width, in Slate units (the overlay's own scale applies on top). */
+	/** The choice's width, in Slate units (and any scale box it sits in on top). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Camera Overlay")
 	float SelectorWidth = 560.0f;
 
@@ -54,6 +57,8 @@ protected:
 	virtual void NativeOnInitialized() override;
 	virtual void NativeConstruct() override;
 	virtual void NativeDestruct() override;
+	virtual FReply NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
+	virtual FReply NativeOnTouchStarted(const FGeometry& InGeometry, const FPointerEvent& InTouchEvent) override;
 
 private:
 	UFUNCTION()

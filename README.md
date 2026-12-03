@@ -426,7 +426,7 @@ The camera overlay (the "portal": `RAMMS_PassThroughPortal` in `W_RAMMS_UI`, sho
 - **The operator** taps the camera button at the top (`RAMMS_StatusBar`'s camera icon). It opens the overlay when it is closed and closes it when it is open (`URammsCameraOverlayLibrary::ToggleCameraOverlay`, which calls `URammsBridgeSubsystem::SetCameraFeedOpenByUser`). A POI tapped on the main screen opens it too (`OpenCameraOverlay`). The robot is not told about the operator's opens and closes; `IsCameraFeedRequestFromUser` says who asked last.
 - **A tap outside it** (on `BTN_Back`) closes it, unless the operator's **Robot controls the camera overlay** setting is on (`URammsUserSettings::bRobotControlsCameraOverlay`, off by default). Then only the robot or the camera button closes it. `CloseCameraOverlayOnTapOutside` is what `BTN_Back` calls, and `CanTapOutsideCloseCameraOverlay` says which it is.
 
-A selector at the top of the overlay (`URammsCameraOverlaySourceSelector`, a `URammsSettingsSegmented` on a dark backing) picks what it shows:
+A selector just above the overlay's image (`URammsCameraOverlaySourceSelector`, a `URammsSettingsSegmented` on a dark backing) picks what it shows. It sits outside the image so it never covers an object's name: the portal's root is a vertical box (`PortalStack`) with the selector over the framed image. A press on the selector, its backing included, never closes the overlay.
 
 | Option | Camera widget's `StreamSet` | Image and objects |
 |---|---|---|
