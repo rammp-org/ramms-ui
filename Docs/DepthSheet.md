@@ -60,6 +60,18 @@ sheet reads the intrinsics and pose the bridge sends on the depth frames.
 If the level has no `RAMMS Depth Sheet` actor, turning it on spawns one. To tune it, place one in
 the level and change its settings under **RAMMS | Depth Sheet**.
 
+## Colours
+
+`Ramms.DepthSheet.Color camera|normal|distance` in the console, `Set Depth Sheets Color Mode` from a Blueprint, or **Color Mode** on a placed actor:
+
+| Mode | What you see |
+| --- | --- |
+| Camera image (default) | The scene camera's image on the sheet. It's a copy taken with each depth frame, so the picture stays on the geometry it was taken with rather than sliding as the robot moves. The filled-in background behind objects is grey, because the camera saw the object there, not the wall. So is anything the depth camera saw but the colour camera didn't. With no colour frames, the sheet falls back to Distance. |
+| Surface direction | Coloured by which way each surface faces in the world (its normal), so the floor, walls and the sides of objects each get their own colour. |
+| Distance | Near (orange) to far (blue). |
+
+The image is projected through the colour camera's own intrinsics and pose when its stream has them. Otherwise the colour image is taken to be registered to the depth, and the depth image's coordinates are used. While it shows the camera image, the sheet asks the stream bridge for every stream's frame bytes, not just depth.
+
 ## Settings worth knowing
 
 | Setting | Default | What it does |
@@ -72,7 +84,8 @@ the level and change its settings under **RAMMS | Depth Sheet**.
 | Fill Behind Objects | on | The background layer behind near objects |
 | Fill Max Object Width | 0.35 | The widest object filled behind, as a fraction of the image width |
 | Filled Brightness | 0.5 | Brightness of the filled-in part. 1 draws it like the rest |
-| Material | `M_DepthSheet` (unlit, the vertex colours) | Use your own material; the mesh has UVs across the depth image |
+| Color Mode | Camera image | See **Colours** |
+| Material | `M_DepthSheet` (unlit; camera image, surface direction or distance) | Use your own material. The mesh's UVs are the colour image's (the depth image's with no colour); vertex alpha is 1 where the colour image saw the point |
 
 ## If nothing appears
 
