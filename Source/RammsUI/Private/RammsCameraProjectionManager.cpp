@@ -46,6 +46,7 @@ void URammsCameraProjectionManager::PostEditChangeProperty(FPropertyChangedEvent
 		}
 		P->PointCloud = PointCloud;
 		P->SetDepthRenderStyle(DepthRenderStyle);
+		P->SetDepthViewLighting(bDepthViewLighting);
 
 		P->RefreshMaterialParameters();
 	}
@@ -408,6 +409,7 @@ URammsCameraProjectorComponent* URammsCameraProjectionManager::AddProjector(cons
 	}
 	Projector->PointCloud = PointCloud;
 	Projector->DepthRenderStyle = DepthRenderStyle;
+	Projector->bDepthViewLighting = bDepthViewLighting;
 
 	Projector->SetupAttachment(Owner->GetRootComponent());
 	Projector->RegisterComponent();
@@ -697,7 +699,16 @@ void URammsCameraProjectionManager::OnCameraExtrinsicUpdated(const FString& Stre
 {
 	if (TObjectPtr<URammsCameraProjectorComponent>* Found = Projectors.Find(StreamID))
 	{
-		(*Found)->SetCameraTransform(WorldTransform);
+		(*Found)->SetColorStreamPose(WorldTransform);
+		return;
+	}
+	// A depth stream's pose: its colour projector follows it while the colour stream sends none.
+	for (auto& Pair : Projectors)
+	{
+		if (Pair.Value && Pair.Value->DepthStreamID == StreamID)
+		{
+			Pair.Value->SetDepthStreamPose(WorldTransform);
+		}
 	}
 }
 
@@ -813,6 +824,19 @@ void URammsCameraProjectionManager::SetPointCloudStyle(const FRammsPointCloudSty
 		if (Pair.Value)
 		{
 			Pair.Value->SetPointCloudStyle(PointCloud);
+		}
+	}
+}
+
+void URammsCameraProjectionManager::SetDepthViewLighting(bool bEnable)
+{
+	bDepthViewLighting = bEnable;
+
+	for (auto& Pair : Projectors)
+	{
+		if (Pair.Value)
+		{
+			Pair.Value->SetDepthViewLighting(bEnable);
 		}
 	}
 }

@@ -75,6 +75,21 @@ public:
 	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Projection", meta = (Units = "cm"))
 	float PGMMaxDepthCM = -1.0f;
 
+	/**
+	 * The 3D depth mesh's detail: 1 a vertex on every depth pixel, 2 on every second in each
+	 * direction (a quarter of the work), up to 4. Pushed straight onto the projection managers
+	 * (SetDecimation). Negative: the operator has not set it, and the scene keeps its own.
+	 */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Projection")
+	int32 PGMDecimation = -1;
+
+	/**
+	 * Let the 3D depth view (mesh or point cloud) cast shadows and show in reflections, ray tracing
+	 * and indirect lighting. Off is faster: each of those draws it again.
+	 */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Projection")
+	bool bDepthViewLighting = false;
+
 	// ── Point cloud ─────────────────────────────────────
 	// Pushed straight onto the scene's URammsCameraProjectionManager (SetPointCloudStyle); the rest of
 	// its FRammsPointCloudStyle (the solid colour, the height ramp) stays the scene's. The nearest and

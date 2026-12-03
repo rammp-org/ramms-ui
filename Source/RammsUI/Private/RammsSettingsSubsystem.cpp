@@ -469,6 +469,20 @@ void URammsSettingsSubsystem::SetPGMMaxDepth(float CM)
 	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, PGMMaxDepthCM));
 }
 
+void URammsSettingsSubsystem::SetPGMDecimation(int32 Decimation)
+{
+	URammsUserSettings::Get()->PGMDecimation = FMath::Clamp(Decimation, 1, 4);
+	ApplyDepthView();
+	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, PGMDecimation));
+}
+
+void URammsSettingsSubsystem::SetDepthViewLighting(bool bEnable)
+{
+	URammsUserSettings::Get()->bDepthViewLighting = bEnable;
+	ApplyDepthView();
+	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, bDepthViewLighting));
+}
+
 void URammsSettingsSubsystem::SetPointSize(float CM)
 {
 	URammsUserSettings::Get()->PointSizeCM = FMath::Max(0.1f, CM);
@@ -530,6 +544,7 @@ void URammsSettingsSubsystem::ResetToDefaults()
 	// Reset is an explicit ask, so the projection goes back to 3D depth (what Map_UI starts with)
 	// even though no method counts as chosen any more.
 	ApplyPointCloud();
+	ApplyDepthView();
 	ApplyProjection(true);
 	ApplyPGM();
 	ApplyDetections();
@@ -554,6 +569,7 @@ void URammsSettingsSubsystem::Changed(FName SettingName)
 void URammsSettingsSubsystem::ApplyAll()
 {
 	ApplyPointCloud();
+	ApplyDepthView();
 	ApplyProjection();
 	ApplyPGM();
 	ApplyDetections();
@@ -759,6 +775,55 @@ void URammsSettingsSubsystem::ApplyPGM()
 	Push(GET_MEMBER_NAME_CHECKED(URammsUserSettings, PGMMaxDepthCM), Settings->PGMMaxDepthCM, Base.Z, RammsSettings::PGMMaxDepthEvent);
 }
 
+int32 URammsSettingsSubsystem::GetPGMDecimationInUse() const
+{
+	const int32 Stored = URammsUserSettings::Get()->PGMDecimation;
+	if (Stored >= 1)
+	{
+		return Stored;
+	}
+	const URammsCameraProjectionManager* Manager = FindProjectionManager();
+	return (Manager ? Manager : GetDefault<URammsCameraProjectionManager>())->Decimation;
+}
+
+void URammsSettingsSubsystem::ApplyDepthView()
+{
+	const URammsUserSettings* Settings = URammsUserSettings::Get();
+	const UWorld*			  World = GetWorld();
+	if (!PGMDecimationBaseline.IsSet())
+	{
+		if (const URammsCameraProjectionManager* Manager = FindProjectionManager())
+		{
+			PGMDecimationBaseline = Manager->Decimation;
+		}
+	}
+	// The operator's detail if set; after a reset this session, the scene's own back; else untouched.
+	int32 Decimation = 0;
+	if (Settings->PGMDecimation >= 1)
+	{
+		Decimation = FMath::Clamp(Settings->PGMDecimation, 1, 4);
+	}
+	else if (Touched.Contains(GET_MEMBER_NAME_CHECKED(URammsUserSettings, PGMDecimation)) && PGMDecimationBaseline.IsSet())
+	{
+		Decimation = PGMDecimationBaseline.GetValue();
+	}
+	for (TObjectIterator<URammsCameraProjectionManager> It; It; ++It)
+	{
+		if (It->GetWorld() != World || It->IsTemplate())
+		{
+			continue;
+		}
+		if (Decimation >= 1 && It->Decimation != Decimation)
+		{
+			It->SetDecimation(Decimation);
+		}
+		if (It->bDepthViewLighting != Settings->bDepthViewLighting)
+		{
+			It->SetDepthViewLighting(Settings->bDepthViewLighting);
+		}
+	}
+}
+
 void URammsSettingsSubsystem::ApplyPointCloud()
 {
 	const URammsUserSettings* Settings = URammsUserSettings::Get();
@@ -911,6 +976,8 @@ void URammsSettingsSubsystem::MirrorToPropertyStore()
 	UI->SetPropertyAsFloat(TEXT("Settings.PGMMaxEdgeStretchCM"), Settings->PGMMaxEdgeStretchCM);
 	UI->SetPropertyAsFloat(TEXT("Settings.PGMMinDepthCM"), Settings->PGMMinDepthCM);
 	UI->SetPropertyAsFloat(TEXT("Settings.PGMMaxDepthCM"), Settings->PGMMaxDepthCM);
+	UI->SetPropertyAsInt(TEXT("Settings.PGMDecimation"), Settings->PGMDecimation);
+	UI->SetPropertyAsBool(TEXT("Settings.DepthViewLighting"), Settings->bDepthViewLighting);
 	UI->SetPropertyAsFloat(TEXT("Settings.PointSizeCM"), Settings->PointSizeCM);
 	UI->SetPropertyAsInt(TEXT("Settings.PointDecimation"), Settings->PointDecimation);
 	UI->SetPropertyAsByte(TEXT("Settings.PointColorMode"), static_cast<uint8>(Settings->PointColorMode));

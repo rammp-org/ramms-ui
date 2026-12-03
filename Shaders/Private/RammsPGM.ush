@@ -17,7 +17,12 @@
 //   PGMDepthUnnormalize (Scalar)   — 1.0 for R32F, 65535.0 for G16 (uint16) depth textures
 //   PGMParallax      (Vector4)     — float4(sensorBaselineY, colorFx, colorFy, 0)
 //   PGMColorIntrinsics (Vector4)  — float4(colorFx, colorFy, colorCx, colorCy)
-//   PGMGridStep      (Vector4)     — float4(1/(gridW-1), 1/(gridH-1), 0, 0) — UV spacing
+//   PGMGridStep      (Vector4)     — float4(stride/depthW, stride/depthH, 0, 0) — UV spacing of grid neighbours
+//
+// The grid's vertices carry the UV of a depth pixel's centre (pixel x * stride + 0.5, over the
+// depth size), and every depth read is that exact texel (Load), never a filtered sample: the
+// streamed depth texture is bilinear, and a blend of a near and a far pixel -- or of a pixel and a
+// hole (0) -- is a depth that is not there.
 
 // ── Deprojection ────────────────────────────────────────────────────
 // Given a pixel coordinate in the depth image and a depth value (in cm),
@@ -30,9 +35,29 @@ float3 RammsPGM_Deproject(float2 PixelXY, float DepthCM, float4 Intrinsics)
 	return float3(X_cam, Y_cam, Z_cam);
 }
 
+// ── Depth reads ─────────────────────────────────────────────────────
+// The exact texel under UV, its pixel coordinates, and its depth in cm (raw value x unnormalize x
+// scale). 0 (no return) or outside [min, max] is invalid, whatever the range: a nearest depth of 0
+// must not turn "no return" into a point at the camera.
+int2 RammsPGM_Texel(float2 UV, float2 DepthImageSize)
+{
+	return clamp(int2(floor(UV * DepthImageSize)), int2(0, 0), int2(DepthImageSize) - 1);
+}
+
+float RammsPGM_LoadDepthCM(Texture2D DepthTex, int2 Texel, float DepthUnnorm, float Scale)
+{
+	return DepthTex.Load(int3(Texel, 0)).r * DepthUnnorm * Scale;
+}
+
+bool RammsPGM_IsValidDepth(float DepthCM, float4 DepthConfig)
+{
+	return DepthCM > 0.0 && DepthCM >= DepthConfig.y && DepthCM <= DepthConfig.z;
+}
+
 // ── Parallax-corrected RGB UV ───────────────────────────────────────
 // Computes the UV in the RGB texture that corresponds to a camera-space
-// point, accounting for sensor baseline displacement.
+// point, accounting for sensor baseline displacement. Pixel coordinates are
+// pixel centres (pixel x covers [x - 0.5, x + 0.5]), as the deprojection's are.
 float2 RammsPGM_ParallaxUV(float3 CamPos, float SensorBaselineY,
                            float ColorFx, float ColorFy,
                            float ColorCx, float ColorCy,
@@ -41,25 +66,33 @@ float2 RammsPGM_ParallaxUV(float3 CamPos, float SensorBaselineY,
 	float Y_rgb = CamPos.y - SensorBaselineY;
 	float u = ((Y_rgb * ColorFx) / CamPos.x) + ColorCx;
 	float v = ColorCy - ((CamPos.z * ColorFy) / CamPos.x);
-	return float2(u / ColorImageSize.x, v / ColorImageSize.y);
+	return float2((u + 0.5) / ColorImageSize.x, (v + 0.5) / ColorImageSize.y);
 }
 
 // ── World Position Offset (call from vertex shader) ─────────────────
 //
 // Inputs (wire from material parameters):
-//   UV              — vertex UV (maps to depth texture, 0..1)
+//   UV              — vertex UV: a depth pixel's centre (0..1)
 //   DepthTex        — depth texture object (Custom node input)
-//   DepthTexSampler — auto-generated sampler (UE names it <InputName>Sampler)
+//   DepthTexSampler — unused (the depth is read with Load); kept so existing materials still compile
 //   Intrinsics      — float4(fx, fy, cx, cy) — depth camera intrinsics
 //   DepthImageSize  — float2(depthW, depthH) in pixels
 //   DepthConfig     — float4(scaleToCM, minCM, maxCM, maxEdgeStretchCM)
 //   DepthUnnorm     — scalar: 1.0 for float32 textures, 65535.0 for G16 (uint16) textures.
 //                     GPU normalizes G16 to [0,1]; multiply by 65535 to recover raw value.
-//   GridStep        — float2(1/(gridW-1), 1/(gridH-1)) — UV distance between grid verts
+//   GridStep        — float2(stride/depthW, stride/depthH) — UV distance between grid neighbours
 //
 // Returns: float3 position offset in component LOCAL space.
 //          Invalid vertices collapse to a degenerate NaN position so the
 //          GPU rasterizer automatically discards any triangle that touches them.
+//
+// The edge limit (DepthConfig.w, per depth pixel of grid spacing): a triangle across a jump in depth (an object's edge against what is behind it)
+// is stretched. Every such triangle has a vertex on the far side of the jump next to one on the
+// near side, so only that far vertex is collapsed: the near object keeps all its vertices (a thin
+// pole or chair leg stays), and the background gives up one grid cell along the silhouette, as an
+// occlusion shadow would. The neighbours checked are the four along the grid and the two along the
+// diagonal the triangles use ((x+1, y-1) and (x-1, y+1)). A neighbour without depth is not
+// checked: a triangle touching it is already discarded, as that vertex is NaN.
 //
 // IMPORTANT: The output is in component-local (camera) space. In the material
 // editor, pass the result through a TransformVector node (Local → World)
@@ -72,68 +105,69 @@ float3 RammsPGM_WorldPositionOffset(
 	float4 DepthConfig, float DepthUnnorm, float2 GridStep)
 {
 	// NaN collapse: any triangle with a NaN vertex is discarded by the rasterizer
-	float3 DEGENERATE = asfloat(0x7FC00000);  // quiet NaN
+	float3 DEGENERATE = asfloat(0x7FC00000).xxx;  // quiet NaN
 
-	float Scale   = DepthConfig.x;
-	float MinCM   = DepthConfig.y;
-	float MaxCM   = DepthConfig.z;
 	float MaxEdge = DepthConfig.w;
 
-	// Sample depth at this vertex. Unnormalize for G16 textures (GPU normalizes uint16 to [0,1]).
-	float RawDepth = Texture2DSampleLevel(DepthTex, DepthTexSampler, UV, 0).r * DepthUnnorm;
-	float DepthCM = RawDepth * Scale;
-
-	// Depth validity check
-	if (DepthCM < MinCM || DepthCM > MaxCM)
+	int2  Texel = RammsPGM_Texel(UV, DepthImageSize);
+	float DepthCM = RammsPGM_LoadDepthCM(DepthTex, Texel, DepthUnnorm, DepthConfig.x);
+	if (!RammsPGM_IsValidDepth(DepthCM, DepthConfig))
 	{
 		return DEGENERATE;
 	}
+	float3 Pos = RammsPGM_Deproject(float2(Texel), DepthCM, Intrinsics);
 
-	// Deproject to camera space.
-	// UV spans [0,1] inclusive over grid vertices; map to pixel indices [0, size-1]
-	// to match the CPU path's integer pixel coordinates.
-	float2 PixelXY = UV * (DepthImageSize - 1);
-	float3 Pos = RammsPGM_Deproject(PixelXY, DepthCM, Intrinsics);
+	// The grid step in whole pixels.
+	int2 Step = max(int2(round(GridStep * DepthImageSize)), int2(1, 1));
+	const int2 Dirs[6] = { int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1), int2(1, -1), int2(-1, 1) };
+	int2 MaxTexel = int2(DepthImageSize) - 1;
+	// The limit is per depth pixel: at a coarser grid neighbouring vertices are Step pixels apart,
+	// so the same surface is that much more stretched, and the limit grows with it.
+	float EdgeLimit = MaxEdge * float(max(Step.x, Step.y));
 
-	// Edge stretch + invalid-neighbor check: sample 4 grid neighbors.
-	// Collapse this vertex if ANY neighbor is:
-	//   (a) invalid depth  — prevents stretched tris at depth boundaries
-	//   (b) too far away   — prevents stretched tris at depth discontinuities
-	float2 Offsets[4] = {
-		float2( GridStep.x, 0),
-		float2(-GridStep.x, 0),
-		float2(0,  GridStep.y),
-		float2(0, -GridStep.y)
-	};
-
-	for (int i = 0; i < 4; i++)
+	[unroll]
+	for (int i = 0; i < 6; i++)
 	{
-		float2 NUV = UV + Offsets[i];
-		// Skip out-of-bounds neighbors
-		if (NUV.x < 0 || NUV.x > 1 || NUV.y < 0 || NUV.y > 1)
-			continue;
-
-		float NRaw = Texture2DSampleLevel(DepthTex, DepthTexSampler, NUV, 0).r * DepthUnnorm;
-		float NCM = NRaw * Scale;
-
-		// Collapse if neighbor has invalid depth (avoids stretched tris at boundaries)
-		if (NCM < MinCM || NCM > MaxCM)
+		int2 N = Texel + Dirs[i] * Step;
+		if (any(N < int2(0, 0)) || any(N > MaxTexel))
 		{
-			return DEGENERATE;
+			continue;
 		}
-
-		// Collapse if 3D distance to neighbor exceeds threshold
-		float2 NPixel = NUV * (DepthImageSize - 1);
-		float3 NPos = RammsPGM_Deproject(NPixel, NCM, Intrinsics);
-		float3 Delta = NPos - Pos;
-		float DistSq = dot(Delta, Delta);
-		if (DistSq > MaxEdge * MaxEdge)
+		float NCM = RammsPGM_LoadDepthCM(DepthTex, N, DepthUnnorm, DepthConfig.x);
+		// Only a valid neighbour NEARER than this vertex can make it the far side of a jump.
+		if (!RammsPGM_IsValidDepth(NCM, DepthConfig) || NCM >= DepthCM)
+		{
+			continue;
+		}
+		float3 Delta = RammsPGM_Deproject(float2(N), NCM, Intrinsics) - Pos;
+		if (dot(Delta, Delta) > EdgeLimit * EdgeLimit)
 		{
 			return DEGENERATE;
 		}
 	}
 
 	return Pos;
+}
+
+// ── Colour (pixel shader) ───────────────────────────────────────────
+//
+// The camera image's colour at this point of the mesh: the depth texel under UV, deprojected, and
+// projected into the colour camera (parallax-corrected for SensorBaselineY). UV is interpolated
+// across the triangle, so the pixel position is continuous; the depth is the nearest texel's, with
+// the same unnormalize and scale as the vertex shader. ImageSize = float4(colorW, colorH, depthW,
+// depthH); Parallax = PGMParallax's RGB (sensorBaselineY, colorFx, colorFy).
+float3 RammsPGM_Color(
+	float2 UV,
+	Texture2D DepthTex, Texture2D ColorTex, SamplerState ColorTexSampler,
+	float4 Intrinsics, float4 ImageSize, float4 DepthConfig, float DepthUnnorm,
+	float3 Parallax, float4 ColorIntrinsics)
+{
+	float2 PixelXY = UV * ImageSize.zw - 0.5;
+	float  DepthCM = RammsPGM_LoadDepthCM(DepthTex, RammsPGM_Texel(UV, ImageSize.zw), DepthUnnorm, DepthConfig.x);
+	float3 CamPos = RammsPGM_Deproject(PixelXY, max(DepthCM, 1.0), Intrinsics);
+	float2 ColorUV = RammsPGM_ParallaxUV(CamPos, Parallax.x,
+		ColorIntrinsics.x, ColorIntrinsics.y, ColorIntrinsics.z, ColorIntrinsics.w, ImageSize.xy);
+	return Texture2DSampleLevel(ColorTex, ColorTexSampler, ColorUV, 0).rgb;
 }
 
 #endif // RAMMS_PGM_USH

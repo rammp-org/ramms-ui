@@ -100,6 +100,14 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
 	void SetPGMMaxDepth(float CM);
 
+	/** The 3D depth mesh's detail: 1 (every depth pixel) to 4 (every fourth in each direction). */
+	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
+	void SetPGMDecimation(int32 Decimation);
+
+	/** Let the 3D depth view cast shadows and show in reflections and indirect lighting. */
+	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
+	void SetDepthViewLighting(bool bEnable);
+
 	/** The point cloud's point width, in cm. */
 	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
 	void SetPointSize(float CM);
@@ -143,6 +151,11 @@ public:
 	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
 	void GetPGMInUse(float& MaxEdgeStretchCM, float& MinDepthCM, float& MaxDepthCM) const;
 
+	/** The 3D depth mesh's detail in use: the operator's if set, else the scene's (its projection
+	 *  manager's Decimation), else that class's default. */
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
+	int32 GetPGMDecimationInUse() const;
+
 	/** The zoom button, while it is on the viewport. */
 	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
 	URammsZoomControl* GetZoomControl() const { return ZoomControl; }
@@ -178,6 +191,10 @@ private:
 
 	/** Send the 3D depth limits the operator set; after a reset, the scene's own ones back. */
 	void ApplyPGM();
+
+	/** Put the operator's 3D detail (or, after a reset, the scene's own) and the lighting choice on
+	 *  every projection manager. */
+	void ApplyDepthView();
 
 	/** Put the operator's point size, density, colour and shape on every projection manager. */
 	void ApplyPointCloud();
@@ -215,6 +232,9 @@ private:
 	/** The scene's own 3D depth limits (stretch, min, max), taken before the first push: what a reset
 	 *  puts back. */
 	TOptional<FVector3f> PGMBaseline;
+
+	/** The scene's own 3D detail (its manager's Decimation), taken before the first push. */
+	TOptional<int32> PGMDecimationBaseline;
 
 	FTimerHandle StartApplyTimer;
 

@@ -103,6 +103,12 @@ public:
 	bool ArePGMRowsShown() const;
 
 	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
+	URammsSettingsSegmented* GetPGMDetailControl() const { return PGMDetailControl; }
+
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
+	URammsSettingsSwitch* GetDepthLightingControl() const { return DepthLightingControl; }
+
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
 	URammsSettingsSlider* GetPointSizeControl() const { return PointSizeControl; }
 
 	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
@@ -240,7 +246,13 @@ private:
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UWidget>> PGMRows;
 
-	/** Of PGMRows, those shown only for "3D depth" (the edge limit). */
+	UPROPERTY(Transient)
+	TObjectPtr<URammsSettingsSegmented> PGMDetailControl;
+
+	UPROPERTY(Transient)
+	TObjectPtr<URammsSettingsSwitch> DepthLightingControl;
+
+	/** Of PGMRows, those shown only for "3D depth" (the edge limit, the detail). */
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UWidget>> MeshOnlyRows;
 
