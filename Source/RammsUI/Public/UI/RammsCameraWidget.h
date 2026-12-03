@@ -862,6 +862,14 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Camera|Detection")
 	void CancelImagePress();
 
+	/**
+	 * How long ago the newest frame of StreamID arrived, in seconds (when the stream bridge received
+	 * it, not when the robot took it); -1 before any. A frame that arrived while this widget showed
+	 * another stream counts: it is the one shown (see ShowLatestFrames).
+	 */
+	UFUNCTION(BlueprintPure, Category = "Camera|Streams")
+	float GetFrameAgeSeconds() const;
+
 	/** How many image taps this camera has sent (for tests). */
 	UFUNCTION(BlueprintPure, Category = "Camera|Detection")
 	int32 GetImageTapsPosted() const { return ImageTapsPosted; }

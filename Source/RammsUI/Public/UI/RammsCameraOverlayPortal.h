@@ -19,6 +19,10 @@
 // SettleSeconds after, a press on the overlay (its image, markers, selector) is dropped, so a tap
 // aimed at something that then moved isn't sent; it doesn't fall through to the tap outside either. A
 // press on the image already under way when it starts moving is cancelled.
+//
+// A badge at the bottom left of the image says when it isn't live: "No image yet" before the camera's
+// first frame, "Last image 12 s ago" once its newest frame is FrameAgeBadgeAfterSeconds old (the robot
+// stopped sending, or sends this camera only now and then).
 
 #pragma once
 
@@ -63,6 +67,18 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Camera Overlay")
 	bool IsFrameMoving() const;
 
+	/** Show the badge that says how old the image is when it stops being live. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Camera Overlay")
+	bool bShowFrameAge = true;
+
+	/** The badge shows once the newest frame is this old, in seconds. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Camera Overlay", meta = (ClampMin = "0.5", EditCondition = "bShowFrameAge"))
+	float FrameAgeBadgeAfterSeconds = 2.0f;
+
+	/** What the age badge says now; empty while it is hidden (for tests). */
+	UFUNCTION(BlueprintPure, Category = "Camera Overlay")
+	FText GetFrameAgeText() const;
+
 	/** How many presses were dropped because the frame was moving (for tests). */
 	UFUNCTION(BlueprintPure, Category = "Camera Overlay")
 	int32 GetPressesIgnored() const { return PressesIgnored; }
@@ -76,6 +92,8 @@ protected:
 private:
 	void FindFrame();
 	void WatchFrameMoves();
+	void BuildAgeBadge();
+	void UpdateAgeBadge();
 
 	TWeakObjectPtr<URammsCameraWidget> Camera;
 	TWeakObjectPtr<USizeBox>		   Frame;
@@ -85,4 +103,12 @@ private:
 	double							   LastMoveTime = -1.0e9;
 	bool							   bWasMoving = false;
 	int32							   PressesIgnored = 0;
+
+	UPROPERTY(Transient)
+	TObjectPtr<class UBorder> AgeBadge;
+
+	UPROPERTY(Transient)
+	TObjectPtr<class UTextBlock> AgeText;
+
+	FString LastAgeString;
 };

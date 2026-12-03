@@ -2601,6 +2601,23 @@ UTexture* URammsCameraWidget::FindLatestFrame(const FString& FrameStreamID, int6
 	return Latest;
 }
 
+float URammsCameraWidget::GetFrameAgeSeconds() const
+{
+	int64 Newest = 0;
+	for (const FProviderSubscription& Sub : ProviderSubscriptions)
+	{
+		if (Sub.Object.IsValid() && Sub.Interface && !StreamID.IsEmpty())
+		{
+			Newest = FMath::Max(Newest, Sub.Interface->GetLastFrameTimestamp(StreamID));
+		}
+	}
+	if (Newest <= 0)
+	{
+		return -1.0f;
+	}
+	return static_cast<float>(FMath::Max<int64>(0, FDateTime::UtcNow().GetTicks() - Newest)) / static_cast<float>(ETimespan::TicksPerSecond);
+}
+
 void URammsCameraWidget::ShowLatestFrames()
 {
 	if (!StreamID.IsEmpty() && (CurrentTextureStreamID != StreamID || !CurrentTexture))
