@@ -135,6 +135,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
 	void SetRobotControlsCameraOverlay(bool bEnable);
 
+	/** Whether the camera overlay's image fills a square frame or is shown whole, the frame taking its shape. */
+	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
+	void SetCameraOverlayFit(ERammsCameraOverlayFit Fit);
+
 	/** Every setting back to its default, saved and applied. */
 	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
 	void ResetToDefaults();

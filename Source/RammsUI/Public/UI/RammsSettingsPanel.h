@@ -136,6 +136,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
 	URammsSettingsSwitch* GetRobotOverlayControl() const { return RobotOverlayControl; }
 
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
+	URammsSettingsSegmented* GetOverlayFitControl() const { return OverlayFitControl; }
+
 	/** Whether Reset and Quit are stacked (the card too narrow for them side by side). */
 	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
 	bool AreActionsStacked() const { return bActionsStacked; }
@@ -286,6 +289,9 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<URammsSettingsSwitch> RobotOverlayControl;
+
+	UPROPERTY(Transient)
+	TObjectPtr<URammsSettingsSegmented> OverlayFitControl;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> AddressText;
