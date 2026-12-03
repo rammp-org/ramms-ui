@@ -125,6 +125,9 @@ public:
 	bool ArePointRowsShown() const;
 
 	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
+	URammsSettingsSlider* GetOrbitPointControl() const { return OrbitPointControl; }
+
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
 	URammsSettingsSwitch* GetZoomButtonControl() const { return ZoomButtonControl; }
 
 	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
@@ -283,6 +286,9 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<URammsSettingsSwitch> ZoomGestureControl;
+
+	UPROPERTY(Transient)
+	TObjectPtr<URammsSettingsSlider> OrbitPointControl;
 
 	UPROPERTY(Transient)
 	TObjectPtr<URammsSettingsSwitch> TapOffControl;

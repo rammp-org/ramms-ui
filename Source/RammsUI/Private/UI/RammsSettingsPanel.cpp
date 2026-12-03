@@ -457,6 +457,23 @@ void URammsSettingsPanel::BuildContent(UVerticalBox* Sections)
 			LOCTEXT("RobotOverlayDesc", "A tap outside the camera overlay doesn't close it: only the robot or the camera button at the top does."), RobotOverlayControl, false);
 	}
 
+	// ── 3D view: where the camera turns around
+	{
+		UVerticalBox* Section = AddSection(Sections, LOCTEXT("ViewSection", "3D view"));
+		OrbitPointControl = WidgetTree->ConstructWidget<URammsSettingsSlider>(URammsSettingsSlider::StaticClass());
+		OrbitPointControl->Setup(URammsUserSettings::GetOrbitPointAheadSteps(), [](float CM) {
+			return CM <= 0.0f ? LOCTEXT("OrbitAtChair", "At the chair") : RammsSettingsPanelPrivate::DepthText(CM);
+		});
+		OrbitPointControl->OnCommitted.AddWeakLambda(this, [this](float CM) {
+			if (URammsSettingsSubsystem* Settings = URammsSettingsSubsystem::Get(this))
+			{
+				Settings->SetOrbitPointAhead(CM);
+			}
+		});
+		AddRow(Section, LOCTEXT("OrbitPointTitle", "Orbit point ahead of the chair"),
+			LOCTEXT("OrbitPointDesc", "Moves the point the 3D view turns around out in front of the wheelchair, where the arm works. Applies when you let go."), OrbitPointControl, true);
+	}
+
 	// ── Zoom: for anyone who cannot pinch
 	{
 		UVerticalBox* Section = AddSection(Sections, LOCTEXT("ZoomSection", "Zoom"));
@@ -943,6 +960,10 @@ void URammsSettingsPanel::SyncFromSettings(bool bInstant)
 	if (RoundPointsControl)
 	{
 		RoundPointsControl->SetIsOn(Settings->bRoundPoints, bInstant);
+	}
+	if (OrbitPointControl)
+	{
+		OrbitPointControl->SetValue(Settings->OrbitPointAheadCM);
 	}
 	if (ZoomButtonControl)
 	{

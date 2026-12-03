@@ -122,6 +122,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
 	void SetRoundPoints(bool bRound);
 
+	/** How far in front of the wheelchair the 3D view's camera orbits, in cm (0 or more). */
+	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
+	void SetOrbitPointAhead(float CM);
+
 	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
 	void SetShowZoomButton(bool bShow);
 
