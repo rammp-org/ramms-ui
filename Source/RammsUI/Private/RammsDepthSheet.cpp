@@ -15,6 +15,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "Materials/Material.h"
 #include "Misc/Crc.h"
+#include "UObject/ConstructorHelpers.h"
 #include "RammsCameraStreamSettings.h"
 #include "RammsDetectionWorldMarkers.h"
 #include "RammsStreamCameraBridge.h"
@@ -105,6 +106,10 @@ ARammsDepthSheet::ARammsDepthSheet()
 	MeshComponent->SetGenerateOverlapEvents(false);
 	MeshComponent->SetCastShadow(false);
 	MeshComponent->SetVisibility(false);
+
+	// In /RammsUI/Materials, which the game always cooks.
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> DefaultLook(TEXT("/RammsUI/Materials/M_DepthSheet.M_DepthSheet"));
+	DefaultMaterial = DefaultLook.Object;
 }
 
 void ARammsDepthSheet::BeginPlay()
@@ -125,13 +130,17 @@ void ARammsDepthSheet::EndPlay(const EEndPlayReason::Type EndPlayReason)
 
 void ARammsDepthSheet::ApplyLook()
 {
-	UMaterialInterface* Look = Material;
+	UMaterialInterface* Look = Material ? Material.Get() : DefaultMaterial.Get();
 	if (!Look && GEngine)
 	{
 		Look = GEngine->VertexColorMaterial;
 	}
 	MeshComponent->SetMaterial(0, Look);
-	MeshComponent->SetColorOverrideMode(Material ? EDynamicMeshComponentColorOverrideMode::None : EDynamicMeshComponentColorOverrideMode::VertexColors);
+	// Never the component's own vertex colour override: it draws with a class-wide material that only
+	// the editor's modelling tools set (UBaseDynamicMeshComponent::SetDefaultVertexColorMaterial). In a
+	// game, the Jetson's package or -game, it is null and the renderer crashes on the sheet's first
+	// frame. M_DepthSheet shows the vertex colours itself.
+	MeshComponent->SetColorOverrideMode(EDynamicMeshComponentColorOverrideMode::None);
 	MeshComponent->SetTwoSided(bTwoSided);
 	MeshComponent->SetShadowsEnabled(false);
 }
