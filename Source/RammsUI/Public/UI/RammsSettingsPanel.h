@@ -97,9 +97,26 @@ public:
 	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
 	URammsSettingsSlider* GetPGMMaxDepthControl() const { return PGMMaxDepthControl; }
 
-	/** Whether the 3D depth rows are showing (they are while "3D depth" is selected). */
+	/** Whether the 3D depth rows are showing (the depth range is while "3D depth" or "Point cloud" is
+	 *  selected, the edge limit only for "3D depth"). */
 	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
 	bool ArePGMRowsShown() const;
+
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
+	URammsSettingsSlider* GetPointSizeControl() const { return PointSizeControl; }
+
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
+	URammsSettingsSegmented* GetPointDensityControl() const { return PointDensityControl; }
+
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
+	URammsSettingsSegmented* GetPointColorControl() const { return PointColorControl; }
+
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
+	URammsSettingsSwitch* GetRoundPointsControl() const { return RoundPointsControl; }
+
+	/** Whether the point cloud rows are showing (they are while "Point cloud" is selected). */
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
+	bool ArePointRowsShown() const;
 
 	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
 	URammsSettingsSwitch* GetZoomButtonControl() const { return ZoomButtonControl; }
@@ -169,7 +186,7 @@ private:
 	UWidget*	  AddDivider(UVerticalBox* Section);
 	UTextBlock*	  MakeText(const FText& Text, float Size, FName Typeface, const FLinearColor& Colour, bool bWrap = false);
 	void		  UpdateProjectionHint();
-	/** Show the 3D depth rows while "3D depth" is selected, and hide them otherwise. */
+	/** Show each method's rows while it is selected, and hide them otherwise. */
 	void		  UpdatePGMRows();
 	URammsSettingsSlider* MakePGMSlider(const TArray<float>& Steps, TFunction<void(URammsSettingsSubsystem*, float)> Set);
 	void		  UpdateLayout();
@@ -219,9 +236,29 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<URammsSettingsSlider> PGMMaxDepthControl;
 
-	/** The 3D depth rows and their dividers, shown only for "3D depth". */
+	/** The 3D depth rows and their dividers, shown for "3D depth" and "Point cloud". */
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UWidget>> PGMRows;
+
+	/** Of PGMRows, those shown only for "3D depth" (the edge limit). */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UWidget>> MeshOnlyRows;
+
+	UPROPERTY(Transient)
+	TObjectPtr<URammsSettingsSlider> PointSizeControl;
+
+	UPROPERTY(Transient)
+	TObjectPtr<URammsSettingsSegmented> PointDensityControl;
+
+	UPROPERTY(Transient)
+	TObjectPtr<URammsSettingsSegmented> PointColorControl;
+
+	UPROPERTY(Transient)
+	TObjectPtr<URammsSettingsSwitch> RoundPointsControl;
+
+	/** The point cloud rows and their dividers, shown only for "Point cloud". */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UWidget>> PointRows;
 
 	UPROPERTY(Transient)
 	TObjectPtr<URammsSettingsSwitch> ZoomButtonControl;

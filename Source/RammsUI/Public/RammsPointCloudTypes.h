@@ -1,0 +1,76 @@
+// RammsPointCloudTypes.h
+//
+// The point cloud's types: the depth view's style (mesh or points) and how the points look. Their
+// own header so the settings (URammsUserSettings) can name them without the projector.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "RammsPointCloudTypes.generated.h"
+
+/** How the 3D depth view draws what the depth camera measured. */
+UENUM(BlueprintType)
+enum class ERammsDepthRenderStyle : uint8
+{
+	/** A triangle mesh over the depth pixels (PGM), wrapped in the camera image. */
+	Mesh UMETA(DisplayName = "Mesh"),
+	/** One small point per sampled depth pixel, facing the viewer. Nothing is stretched across a
+	 *  jump in depth, so there is no edge limit; the gaps between points show instead. */
+	Points UMETA(DisplayName = "Point cloud"),
+};
+
+/** What colours a point cloud's points. */
+UENUM(BlueprintType)
+enum class ERammsPointColorMode : uint8
+{
+	/** The colour camera's pixel at the point. */
+	Camera UMETA(DisplayName = "Camera image"),
+	/** Distance from the depth camera, as a colour ramp (blue near, red far) over the depth range in use. */
+	Distance UMETA(DisplayName = "Distance"),
+	/** Height above the robot, as a colour ramp (blue low, red high) over HeightMinCM .. HeightMaxCM. */
+	Height UMETA(DisplayName = "Height"),
+	/** Every point in SolidColor. */
+	Solid UMETA(DisplayName = "Solid colour"),
+};
+
+/** How a point cloud (ERammsDepthRenderStyle::Points) looks. */
+USTRUCT(BlueprintType)
+struct RAMMSUI_API FRammsPointCloudStyle
+{
+	GENERATED_BODY()
+
+	/** Each point's width, in cm. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Point Cloud", meta = (ClampMin = "0.1", UIMin = "0.5", UIMax = "10", Units = "cm"))
+	float SizeCM = 2.0f;
+
+	/** The smallest a point is drawn on screen, in pixels, however far away it is: far points
+	 *  would otherwise fall between pixels and flicker. 0: always SizeCM. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Point Cloud", meta = (ClampMin = "0.0", UIMax = "8"))
+	float MinPixels = 2.0f;
+
+	/** Which depth pixels get a point: 1 every one, 2 every second in each direction (a quarter of
+	 *  them), 4 every fourth, and so on. Lower is denser and costs more to draw. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Point Cloud", meta = (ClampMin = "1", UIMax = "8"))
+	int32 Decimation = 2;
+
+	/** What colours the points. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Point Cloud")
+	ERammsPointColorMode ColorMode = ERammsPointColorMode::Camera;
+
+	/** Round points; off: square ones. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Point Cloud")
+	bool bRound = true;
+
+	/** The colour for ERammsPointColorMode::Solid. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Point Cloud")
+	FLinearColor SolidColor = FLinearColor(0.1f, 0.6f, 1.0f);
+
+	/** The bottom of the height ramp (ERammsPointColorMode::Height): cm above the robot (the
+	 *  projection manager's actor's origin). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Point Cloud", meta = (Units = "cm"))
+	float HeightMinCM = 0.0f;
+
+	/** The top of the height ramp (ERammsPointColorMode::Height): cm above the robot. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Point Cloud", meta = (Units = "cm"))
+	float HeightMaxCM = 200.0f;
+};

@@ -12,6 +12,7 @@
 
 #include "CoreMinimal.h"
 #include "UObject/Object.h"
+#include "RammsPointCloudTypes.h"
 #include "RammsUserSettings.generated.h"
 
 /** How the camera images are put into the 3D scene. */
@@ -24,6 +25,10 @@ enum class ERammsProjectionMethod : uint8
 	Ellipsoid UMETA(DisplayName = "Ellipsoid"),
 	/** 2D images projected onto a flat plane. */
 	Plane UMETA(DisplayName = "Plane"),
+	/** The depth camera's measurements as a point cloud: what 3D depth shows, as points rather than a
+	 *  mesh, so nothing is stretched across a jump in depth. Switched on with the 3DProjectionEnabled
+	 *  event, as 3D depth is, after the projection managers are set to draw points. */
+	PointCloud UMETA(DisplayName = "Point cloud"),
 };
 
 UCLASS(Config = GameUserSettings, BlueprintType)
@@ -69,6 +74,27 @@ public:
 	/** Depth farther than this (cm) is ignored by the 3D depth mesh. */
 	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Projection", meta = (Units = "cm"))
 	float PGMMaxDepthCM = -1.0f;
+
+	// ── Point cloud ─────────────────────────────────────
+	// Pushed straight onto the scene's URammsCameraProjectionManager (SetPointCloudStyle); the rest of
+	// its FRammsPointCloudStyle (the solid colour, the height ramp) stays the scene's. The nearest and
+	// farthest depth above apply to the point cloud too.
+
+	/** Each point's width, in cm. */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Point Cloud", meta = (ClampMin = "0.1", Units = "cm"))
+	float PointSizeCM = 2.0f;
+
+	/** Which depth pixels get a point: 1 every one, 2 every second in each direction, and so on. */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Point Cloud", meta = (ClampMin = "1", ClampMax = "4"))
+	int32 PointDecimation = 2;
+
+	/** What colours the points. */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Point Cloud")
+	ERammsPointColorMode PointColorMode = ERammsPointColorMode::Camera;
+
+	/** Round points; off: square ones. */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Point Cloud")
+	bool bRoundPoints = true;
 
 	// ── 3D detections ───────────────────────────────────
 
@@ -137,4 +163,7 @@ public:
 	static const TArray<float>& GetPGMStretchSteps();
 	static const TArray<float>& GetPGMMinDepthSteps();
 	static const TArray<float>& GetPGMMaxDepthSteps();
+
+	/** The steps of the panel's point size slider, in cm. */
+	static const TArray<float>& GetPointSizeSteps();
 };

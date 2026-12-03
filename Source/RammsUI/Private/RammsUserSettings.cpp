@@ -26,6 +26,10 @@ void URammsUserSettings::ResetToDefaults()
 	PGMMaxEdgeStretchCM = -1.0f;
 	PGMMinDepthCM = -1.0f;
 	PGMMaxDepthCM = -1.0f;
+	PointSizeCM = 2.0f;
+	PointDecimation = 2;
+	PointColorMode = ERammsPointColorMode::Camera;
+	bRoundPoints = true;
 	DetectionBoxHoldSeconds = -1.0f;
 	bFadeAgingDetectionBoxes = true;
 	bShowDetectionLabels = true;
@@ -48,6 +52,12 @@ const TArray<float>& URammsUserSettings::GetPGMStretchSteps()
 	// Fine where the depth camera's own noise sits (a few cm), coarse beyond: at a metre or more
 	// nearly nothing is dropped any more.
 	static const TArray<float> Steps = { 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 8.0f, 10.0f, 12.0f, 15.0f, 20.0f, 25.0f, 30.0f, 40.0f, 50.0f, 75.0f, 100.0f, 150.0f, 200.0f };
+	return Steps;
+}
+
+const TArray<float>& URammsUserSettings::GetPointSizeSteps()
+{
+	static const TArray<float> Steps = { 0.5f, 1.0f, 1.5f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 8.0f, 10.0f };
 	return Steps;
 }
 

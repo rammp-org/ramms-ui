@@ -5,9 +5,9 @@
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
 #include "Interfaces/IRammsCameraProvider.h"
+#include "RammsCameraProjectorComponent.h"
 #include "RammsCameraProjectionManager.generated.h"
 
-class URammsCameraProjectorComponent;
 
 /**
  * Manages camera-feed projectors driven by one or more IRammsCameraProviders.
@@ -129,6 +129,18 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Projection|PGM", meta = (EditCondition = "bEnablePGM && bPGMRenderCustomDepth", ClampMin = "0", ClampMax = "255", UIMin = "0", UIMax = "255"))
 	int32 PGMCustomStencilValue = 1;
 
+	/** Whether the depth view (PGM) is drawn as a mesh or as a point cloud. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Projection|PGM")
+	ERammsDepthRenderStyle DepthRenderStyle = ERammsDepthRenderStyle::Mesh;
+
+	/** Material for the point cloud: must include RammsPointCloud.ush. Defaults to M_PointCloud. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Projection|PGM|Point Cloud")
+	TObjectPtr<UMaterialInterface> PointCloudMaterial;
+
+	/** How the point cloud looks. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Projection|PGM|Point Cloud")
+	FRammsPointCloudStyle PointCloud;
+
 	// ── Blueprint API ──────────────────────────────────
 
 	/** Connect to a camera provider — starts listening for streams */
@@ -191,6 +203,14 @@ public:
 	/** Set depth scale to cm multiplier. Propagates to all projectors. */
 	UFUNCTION(BlueprintCallable, Category = "Projection|PGM")
 	void SetDepthScale(float InDepthScaleToCM);
+
+	/** Draw the depth view as a mesh or as a point cloud. Propagates to all projectors. */
+	UFUNCTION(BlueprintCallable, Category = "Projection|PGM")
+	void SetDepthRenderStyle(ERammsDepthRenderStyle Style);
+
+	/** Change how the point cloud looks. Propagates to all projectors. */
+	UFUNCTION(BlueprintCallable, Category = "Projection|PGM")
+	void SetPointCloudStyle(const FRammsPointCloudStyle& Style);
 
 	/** Set decimation factor. Propagates to all projectors and rebuilds PGM grids. */
 	UFUNCTION(BlueprintCallable, Category = "Projection|PGM")

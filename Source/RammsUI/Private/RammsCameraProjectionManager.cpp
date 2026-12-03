@@ -8,6 +8,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "EngineUtils.h"
 #include "TimerManager.h"
+#include "UObject/ConstructorHelpers.h"
 
 #if WITH_EDITOR
 void URammsCameraProjectionManager::PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent)
@@ -39,6 +40,12 @@ void URammsCameraProjectionManager::PostEditChangeProperty(FPropertyChangedEvent
 		P->SensorBaselineY = SensorBaselineY;
 		P->SyncThresholdMS = SyncThresholdMS;
 		P->SetPGMCustomDepthStencil(bPGMRenderCustomDepth, PGMCustomStencilValue);
+		if (PointCloudMaterial)
+		{
+			P->PointCloudMaterial = PointCloudMaterial;
+		}
+		P->PointCloud = PointCloud;
+		P->SetDepthRenderStyle(DepthRenderStyle);
 
 		P->RefreshMaterialParameters();
 	}
@@ -60,6 +67,12 @@ URammsCameraProjectionManager::URammsCameraProjectionManager()
 	Decimation = 4;
 	SensorBaselineY = 0.0f;
 	SyncThresholdMS = 100.0f;
+
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> DefaultPointCloud(TEXT("/RammsUI/Materials/M_PointCloud.M_PointCloud"));
+	if (DefaultPointCloud.Succeeded())
+	{
+		PointCloudMaterial = DefaultPointCloud.Object;
+	}
 }
 
 void URammsCameraProjectionManager::BeginPlay()
@@ -389,6 +402,12 @@ URammsCameraProjectorComponent* URammsCameraProjectionManager::AddProjector(cons
 	Projector->SyncThresholdMS = SyncThresholdMS;
 	Projector->bPGMRenderCustomDepth = bPGMRenderCustomDepth;
 	Projector->PGMCustomStencilValue = PGMCustomStencilValue;
+	if (PointCloudMaterial)
+	{
+		Projector->PointCloudMaterial = PointCloudMaterial;
+	}
+	Projector->PointCloud = PointCloud;
+	Projector->DepthRenderStyle = DepthRenderStyle;
 
 	Projector->SetupAttachment(Owner->GetRootComponent());
 	Projector->RegisterComponent();
@@ -768,6 +787,36 @@ void URammsCameraProjectionManager::SetDepthScale(float InDepthScaleToCM)
 	}
 }
 
+void URammsCameraProjectionManager::SetDepthRenderStyle(ERammsDepthRenderStyle Style)
+{
+	DepthRenderStyle = Style;
+
+	for (auto& Pair : Projectors)
+	{
+		if (Pair.Value)
+		{
+			Pair.Value->SetDepthRenderStyle(Style);
+		}
+	}
+
+	// The point cloud has no CPU path, so it needs no raw data even with bGPUAccelerated off.
+	UpdateRawDataRequest();
+}
+
+void URammsCameraProjectionManager::SetPointCloudStyle(const FRammsPointCloudStyle& Style)
+{
+	PointCloud = Style;
+	PointCloud.Decimation = FMath::Max(1, PointCloud.Decimation);
+
+	for (auto& Pair : Projectors)
+	{
+		if (Pair.Value)
+		{
+			Pair.Value->SetPointCloudStyle(PointCloud);
+		}
+	}
+}
+
 void URammsCameraProjectionManager::SetDecimation(int32 InDecimation)
 {
 	Decimation = FMath::Max(1, InDecimation);
@@ -833,7 +882,7 @@ void URammsCameraProjectionManager::SetDepthConfig(float InMinDepthCM, float InM
 
 void URammsCameraProjectionManager::UpdateRawDataRequest()
 {
-	const bool bNeedRawData = bEnablePGM && !bGPUAccelerated;
+	const bool bNeedRawData = bEnablePGM && !bGPUAccelerated && DepthRenderStyle != ERammsDepthRenderStyle::Points;
 
 	if (bNeedRawData == bRequestedRawData)
 	{

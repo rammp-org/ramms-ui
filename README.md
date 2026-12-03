@@ -224,6 +224,24 @@ Deprojection from depth, parallax-corrected RGB UV lookup, NaN degenerate-vertex
 
 **Projector properties:** `Decimation`, `SensorBaselineY`, `MaxEdgeStretchCM`, `DepthScaleToCM`, `MinDepthCM` / `MaxDepthCM`, `DetectedDepthFormat`, `SyncThresholdMS` for frame synchronization. `DetectedDepthFormat` is configured by `ApplyDepthStreamFormat()` when a depth stream is linked.
 
+### Point cloud (`DepthRenderStyle = Points`)
+
+The same depth and colour, intrinsics, sync and depth range, drawn as one small quad per sampled depth pixel, facing the viewer, instead of a mesh over them: nothing is stretched across a jump in depth, so there is no edge limit, and a pixel with no valid depth has no point. GPU only, like the GPU mesh: the grid of quads is built once (four vertices per point, all at the origin; UV0 the pixel's centre, UV1 the corner) and `M_PointCloud`'s World Position Offset reads the depth texture (an exact texel, no filtering) and places each corner via `RammsPointCloud.ush`. It needs vertex texture fetch, as the GPU mesh does, and no compute shaders, so it runs wherever the mesh does (Vulkan on Linux arm64 and Android, Metal on iOS).
+
+`SetDepthRenderStyle(Mesh | Points)` and `SetPointCloudStyle(FRammsPointCloudStyle)` on `URammsCameraProjectionManager` (or a single projector) switch and restyle it at runtime. `FRammsPointCloudStyle`:
+
+| Field | |
+|---|---|
+| `SizeCM` | Each point's width |
+| `MinPixels` | The smallest a point is drawn on screen, however far away, so far points don't fall between pixels |
+| `Decimation` | 1 every depth pixel, 2 every second in each direction, ... Its own, not the mesh's `Decimation` |
+| `ColorMode` | `Camera` (the colour camera, parallax-corrected as the mesh is), `Distance` (a colour ramp over the depth range in use), `Height` (a ramp over `HeightMinCM`..`HeightMaxCM` above the manager's actor), `Solid` (`SolidColor`) |
+| `bRound` | Round points (alpha-tested), or square ones |
+
+The material is `PointCloudMaterial`, `/RammsUI/Materials/M_PointCloud` by default (cooked with `/RammsUI/Materials`). Its parameters are the mesh's (`DepthTexture`, `CameraTexture`, `PGMIntrinsics`, `PGMImageSize`, `PGMDepthConfig`, `PGMParallax`, `PGMColorIntrinsics`, `PGMDepthUnnormalize`) and `PointSize` (size, min pixels, round, colour mode), `PointSolidColor`, `PointColorRange` (the distance ramp's ends, the height ramp's ends in world Z).
+
+Cost: four vertices and one depth fetch per vertex for each point. A 640 x 480 depth image is 76,800 points (307,200 vertices) at decimation 2, and four times that at 1.
+
 ---
 
 ## Layout System
@@ -438,9 +456,10 @@ The top bar (`RAMMS_StatusBar`) fits its row at any interface size. The arm and 
 
 | Setting | What it does |
 |---|---|
-| **Projection method**: 3D depth, Ellipsoid, Plane | Sends `3DProjectionEnabled` / `PlanarProjectionEnabled` / `EllipsoidalProjectionEnabled`, the events `BP_MobileDisplay` (PGM) and `BP_CameraProjection` (the plane and ellipsoid meshes) handle. Until the operator picks one nothing is sent and the level keeps its own; the panel shows the method in use, whoever switched it, and a choice follows a switch made elsewhere |
+| **Projection method**: 3D depth, Ellipsoid, Plane, Point cloud | Point cloud is 3D depth drawn as points: the settings set every projection manager's `DepthRenderStyle` to `Points` (3D depth: `Mesh`) and then send `3DProjectionEnabled`, so the level's handler switches it on as it does 3D depth. Sends `3DProjectionEnabled` / `PlanarProjectionEnabled` / `EllipsoidalProjectionEnabled`, the events `BP_MobileDisplay` (PGM) and `BP_CameraProjection` (the plane and ellipsoid meshes) handle. Until the operator picks one nothing is sent and the level keeps its own; the panel shows the method in use, whoever switched it, and a choice follows a switch made elsewhere |
 | **3D edge limit**: 1 cm to 2 m (shown for 3D depth only) | Sends `OnPGMStretchChanged`, which `BP_MobileDisplay` hands to `URammsCameraProjectionManager::SetMaxEdgeStretch`: the 3D depth mesh drops a triangle with an edge longer than this, the surface stretched across a jump in depth |
-| **3D nearest depth**: 0 to 1 m, **3D farthest depth**: 1.5 m to 20 m (3D depth only) | Send `OnPGMMinDepthChanged` / `OnPGMMaxDepthChanged` (`SetMinDepth` / `SetMaxDepth`): depth outside them is left out of the mesh. Until the operator moves one of these three, nothing is sent and the panel shows the scene's own value (the projection manager's); Reset sends the scene's values back. A value set elsewhere (`WBP_VisualizationControls`, the robot's side) becomes the operator's, as for the method |
+| **3D nearest depth**: 0 to 1 m, **3D farthest depth**: 1.5 m to 20 m (3D depth and Point cloud) | Send `OnPGMMinDepthChanged` / `OnPGMMaxDepthChanged` (`SetMinDepth` / `SetMaxDepth`): depth outside them is left out of the mesh. Until the operator moves one of these three, nothing is sent and the panel shows the scene's own value (the projection manager's); Reset sends the scene's values back. A value set elsewhere (`WBP_VisualizationControls`, the robot's side) becomes the operator's, as for the method |
+| **Point size**: 0.5 cm to 10 cm, **Point density**: Full, High, Medium, Low (decimation 1 to 4), **Point colour**: Camera, Distance, Height, Solid, **Round points** (Point cloud only) | `URammsCameraProjectionManager::SetPointCloudStyle` on every manager, straight from C++ (no event): those four fields of `FRammsPointCloudStyle`; the rest (`MinPixels`, `SolidColor`, the height ramp) stay the scene's. Defaults 2 cm, High, Camera, round |
 | **Keep boxes after last seen**: 0 s to 120 s, or Always | `URammsDetectionWorldMarkers::HideUnseenAfterSeconds`: a 3D box goes once its object's `time_since_detection_s` passes it (with 0.25 s of slack), and the 2D POI layer leaves the object out too. The age runs on between pushes only once a push is more than 1 s old, so a box the robot sees on every push never blinks out between them. Always (the default) keeps boxes for as long as the producer reports them |
 | **Fade boxes as they age** | `bDimWhenStale` on every marker |
 | **Box labels** | Shows or hides `URammsDetectionWorldLabels` |
@@ -462,7 +481,7 @@ The rows come from `RammsConnectionStatus` (private), which counts Remote Contro
 The panel also shows the version and the engine, and ends with **Reset all settings** and **Quit <project>** (in red): side by side, or one over the other at full width when the card is too narrow for both (portrait at a large interface size). Quit asks first: a small dialog over the panel with Cancel and Quit, which a tap off it, Escape or back also cancels. Quit ends the app through `UKismetSystemLibrary::QuitGame` (in the editor, the play session), for a device like the Jetson that runs the app on its own with no desktop to close it from. `URammsSettingsPanel::ShowQuitConfirm` opens the dialog from code.
 
 - **Where the values live:** `URammsUserSettings`, per user in `GameUserSettings.ini` (`Saved/Config/<Platform>`), never in the project's config. They are applied 0.5 s after a world starts (so the level's Blueprints are listening) and again on every change; markers components and label widgets that start later take them as they start. A setting still at its default is not pushed onto anything, so a Blueprint's own values stand until the operator changes it.
-- **Reading them from a Blueprint:** each value is mirrored into the property store as `Settings.ProjectionMethod`, `Settings.DetectionBoxHoldSeconds`, `Settings.FadeAgingDetectionBoxes`, `Settings.ShowDetectionLabels`, `Settings.InterfaceScale`, `Settings.PGMMaxEdgeStretchCM`, `Settings.PGMMinDepthCM`, `Settings.PGMMaxDepthCM` (negative: unset), `Settings.ShowZoomButton`, `Settings.DoubleTapDragZoom` and `Settings.TapOffToDeselect`, and `URammsSettingsSubsystem::OnSettingsChanged` fires with the setting's name.
+- **Reading them from a Blueprint:** each value is mirrored into the property store as `Settings.ProjectionMethod`, `Settings.DetectionBoxHoldSeconds`, `Settings.FadeAgingDetectionBoxes`, `Settings.ShowDetectionLabels`, `Settings.InterfaceScale`, `Settings.PGMMaxEdgeStretchCM`, `Settings.PGMMinDepthCM`, `Settings.PGMMaxDepthCM` (negative: unset), `Settings.PointSizeCM`, `Settings.PointDecimation`, `Settings.PointColorMode`, `Settings.RoundPoints`, `Settings.ShowZoomButton`, `Settings.DoubleTapDragZoom` and `Settings.TapOffToDeselect`, and `URammsSettingsSubsystem::OnSettingsChanged` fires with the setting's name.
 - **Changing them from code:** `URammsSettingsSubsystem` has a setter for each, plus `OpenSettings`, `CloseSettings`, `ToggleSettings` and `ResetToDefaults`.
 - **Adding a setting:** a property on `URammsUserSettings`, a setter and an `Apply` step on the subsystem, and a row in `URammsSettingsPanel::BuildContent`. The panel's controls are `URammsSettingsSwitch`, `URammsSettingsSegmented` and `URammsSettingsSlider`.
 - **Console:** `ramms.Settings.Open`, `ramms.Settings.Close` and `ramms.Connections`. Outside Shipping, for scripted UI tests and touch debugging: `ramms.UI.Tap X Y` and `ramms.UI.TapWidget Name` click the viewport through Slate; `ramms.UI.TouchDrag X0 Y0 X1 Y1 [Seconds]` drags a finger through Slate's touch events; `ramms.UI.WidgetsAt X Y` logs the widgets a touch at a viewport pixel would hit, leaf first, with their names, visibility and size.
@@ -539,6 +558,7 @@ The plugin's `Shaders/` folder is mapped to `/RammsUI` by the `RammsUIShaders` m
 | File | Purpose |
 |---|---|
 | `/RammsUI/Private/RammsPGM.ush` | GPU PGM deprojection, parallax-corrected UV, degenerate-vertex collapse, edge-stretch check |
+| `/RammsUI/Private/RammsPointCloud.ush` | GPU point cloud: per-point quads facing the viewer, colour (camera, distance, height, solid), round mask |
 | `/RammsUI/Private/RammsRoundedCorners.ush` | SDF-based rounded-corner masking |
 | `/RammsUI/Private/RammsProjection.ush` | Camera projection utilities |
 | `/RammsUI/Private/RammsOutline.usf` | Outline post-process effect |

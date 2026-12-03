@@ -1,0 +1,134 @@
+#ifndef RAMMS_POINT_CLOUD_USH
+#define RAMMS_POINT_CLOUD_USH
+
+// RammsPointCloud.ush — GPU point cloud from a depth image
+//
+// The point-cloud counterpart of RammsPGM.ush: the same depth and colour textures and the same
+// parameters, but every sampled depth pixel becomes its own small quad facing the viewer, rather
+// than a corner of a triangle mesh. Nothing is stretched across a jump in depth, so there is no
+// edge limit; a pixel with no valid depth simply has no point.
+//
+// Virtual path: /RammsUI/Private/RammsPointCloud.ush
+//
+// The mesh (URammsCameraProjectorComponent, point style) has four vertices per point, all at the
+// component's origin:
+//   UV0 — the depth pixel's centre, normalized (0..1)
+//   UV1 — the quad corner, (-1,-1) .. (1,1)
+//
+// Material parameters, beyond RammsPGM.ush's (set from C++):
+//   PointSize       (Vector4)  — float4(sizeCM, minPixels, round (0/1), colourMode)
+//   PointSolidColor (Vector4)  — the colour for colour mode 3
+//   PointColorRange (Vector4)  — float4(distanceMinCM, distanceMaxCM, heightMinZ, heightMaxZ):
+//                                the height ramp in world Z (C++ adds the robot's own Z)
+//
+// Colour modes: 0 the camera image, 1 distance from the depth camera, 2 world height, 3 solid.
+
+#include "/RammsUI/Private/RammsPGM.ush"
+
+// The depth (cm) at a pixel centre, or a negative value when there is none or it is outside [min, max].
+float RammsPC_DepthAt(float2 UV, Texture2D DepthTex, float2 DepthImageSize, float4 DepthConfig, float DepthUnnorm,
+	out float2 PixelXY)
+{
+	// An exact texel: no filtering between a near and a far pixel, which would put points in the air.
+	int2 Texel = clamp(int2(floor(UV * DepthImageSize)), int2(0, 0), int2(DepthImageSize) - 1);
+	PixelXY = float2(Texel);
+	float DepthCM = DepthTex.Load(int3(Texel, 0)).r * DepthUnnorm * DepthConfig.x;
+	// No return (0) is never a point, even with the nearest depth at 0.
+	return (DepthCM <= 0.0 || DepthCM < DepthConfig.y || DepthCM > DepthConfig.z) ? -1.0 : DepthCM;
+}
+
+// ── World Position Offset (vertex shader) ───────────────────────────
+//
+//   LocalX/Y/Z   — the component's local axes in world space (TransformVector Local → World of
+//                  (1,0,0), (0,1,0), (0,0,1)); the depth camera's frame
+//   ViewRight/Up — the viewer's right and up in world space (TransformVector View → World)
+//   ToViewer     — the viewer's position minus the component's, in world space
+//   TanHalfFOV   — the view's tan(fov / 2), as the View Property node gives it
+//   ViewSize     — the view's size in pixels
+//
+// Returns the world-space offset of this corner from the component's origin. A pixel without
+// valid depth collapses its quad to NaN, which the rasterizer discards.
+float3 RammsPC_WorldPositionOffset(
+	float2 UV, float2 Corner,
+	Texture2D DepthTex, float4 Intrinsics, float2 DepthImageSize, float4 DepthConfig, float DepthUnnorm,
+	float3 LocalX, float3 LocalY, float3 LocalZ,
+	float3 ViewRight, float3 ViewUp, float3 ToViewer,
+	float2 TanHalfFOV, float2 ViewSize, float4 PointSize)
+{
+	float2 PixelXY;
+	float DepthCM = RammsPC_DepthAt(UV, DepthTex, DepthImageSize, DepthConfig, DepthUnnorm, PixelXY);
+	if (DepthCM < 0.0)
+	{
+		return asfloat(0x7FC00000).xxx;  // quiet NaN
+	}
+
+	float3 Cam = RammsPGM_Deproject(PixelXY, DepthCM, Intrinsics);
+	float3 Centre = Cam.x * LocalX + Cam.y * LocalY + Cam.z * LocalZ;
+
+	// Size: PointSize.x cm, but never under PointSize.y pixels on screen, so far points don't
+	// vanish between pixels.
+	float Distance = max(length(Centre - ToViewer), 1.0);
+	float CMPerPixel = 2.0 * Distance * max(TanHalfFOV.y, 1e-4) / max(ViewSize.y, 1.0);
+	float Size = max(PointSize.x, PointSize.y * CMPerPixel);
+
+	return Centre + (Corner.x * normalize(ViewRight) + Corner.y * normalize(ViewUp)) * (0.5 * Size);
+}
+
+// ── Colour (pixel shader) ───────────────────────────────────────────
+
+// Turbo colour map (Google, 2019), polynomial fit; t in [0, 1], blue → green → red. The ends of the
+// map (near black at 0, dark red at 1) are left out, so the bottom of a ramp reads as blue, not as a
+// shadow.
+float3 RammsPC_Turbo(float t)
+{
+	t = lerp(0.1, 0.95, saturate(t));
+	const float4 kR4 = float4(0.13572138, 4.61539260, -42.66032258, 132.13108234);
+	const float4 kG4 = float4(0.09140261, 2.19418839, 4.84296658, -14.18503333);
+	const float4 kB4 = float4(0.10667330, 12.64194608, -60.58204836, 110.36276771);
+	const float2 kR2 = float2(-152.94239396, 59.28637943);
+	const float2 kG2 = float2(4.27729857, 2.82956604);
+	const float2 kB2 = float2(-89.90310912, 27.34824973);
+	float4 v4 = float4(1.0, t, t * t, t * t * t);
+	float2 v2 = v4.zw * v4.z;
+	float3 sRGB = saturate(float3(dot(v4, kR4) + dot(v2, kR2), dot(v4, kG4) + dot(v2, kG2), dot(v4, kB4) + dot(v2, kB2)));
+	return pow(sRGB, 2.2);  // the fit is in display (sRGB) values; the material's colour is linear
+}
+
+//   WorldZ — the pixel's absolute world Z (cm), for colour mode 2
+//
+// Returns float4(colour, opacity mask): the mask is 0 outside the circle of a round point.
+float4 RammsPC_Color(
+	float2 UV, float2 Corner, float WorldZ,
+	Texture2D DepthTex, Texture2D ColorTex, SamplerState ColorTexSampler,
+	float4 Intrinsics, float4 ImageSize, float4 DepthConfig, float DepthUnnorm,
+	float4 Parallax, float4 ColorIntrinsics,
+	float4 PointSize, float4 SolidColor, float4 ColorRange)
+{
+	float Mask = (PointSize.z > 0.5 && dot(Corner, Corner) > 1.0) ? 0.0 : 1.0;
+	int Mode = (int)round(PointSize.w);
+
+	if (Mode == 3)
+	{
+		return float4(SolidColor.rgb, Mask);
+	}
+	if (Mode == 2)
+	{
+		float t = (WorldZ - ColorRange.z) / max(ColorRange.w - ColorRange.z, 1.0);
+		return float4(RammsPC_Turbo(t), Mask);
+	}
+
+	float2 PixelXY;
+	float DepthCM = RammsPC_DepthAt(UV, DepthTex, ImageSize.zw, DepthConfig, DepthUnnorm, PixelXY);
+	if (Mode == 1)
+	{
+		float t = (DepthCM - ColorRange.x) / max(ColorRange.y - ColorRange.x, 1.0);
+		return float4(RammsPC_Turbo(t), Mask);
+	}
+
+	float3 Cam = RammsPGM_Deproject(PixelXY, max(DepthCM, 1.0), Intrinsics);
+	float2 ColorUV = RammsPGM_ParallaxUV(Cam, Parallax.x,
+		ColorIntrinsics.x, ColorIntrinsics.y, ColorIntrinsics.z, ColorIntrinsics.w, ImageSize.xy);
+	return float4(Texture2DSampleLevel(ColorTex, ColorTexSampler, ColorUV, 0).rgb, Mask);
+}
+
+#endif // RAMMS_POINT_CLOUD_USH
