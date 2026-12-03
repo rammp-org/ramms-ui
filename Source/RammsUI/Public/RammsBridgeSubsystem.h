@@ -249,6 +249,14 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Ramms Bridge|Inbound")
 	bool IsCameraFeedRequestFromUser() const { return bCameraFeedRequestFromUser; }
 
+	/**
+	 * Whether the last open / close changed the state. The robot may open an overlay that is already
+	 * open (to bring it back to its own view): OnCameraFeedRequested fires again, and a handler that
+	 * shows or hides something can leave it as it is (see URammsCameraOverlayLibrary::ShowCameraOverlayAnimation).
+	 */
+	UFUNCTION(BlueprintPure, Category = "Ramms Bridge|Inbound")
+	bool DidLastCameraFeedRequestChange() const { return bLastCameraFeedRequestChanged; }
+
 	/** The last detected-objects push, as it came (empty before the first): lets a camera that changes
 	 *  stream show the objects it now has without waiting for the next push. */
 	UFUNCTION(BlueprintPure, Category = "Ramms Bridge|Inbound")
@@ -332,6 +340,7 @@ private:
 	int32	Sequence = 0;
 	bool	bCameraFeedOpen = false;
 	bool	bCameraFeedRequestFromUser = false;
+	bool	bLastCameraFeedRequestChanged = true;
 
 	static constexpr int32 MaxRecentEvents = 16;
 };

@@ -51,6 +51,7 @@ void URammsBridgeSubsystem::ResetSessionState()
 	// restart holds a since_seq, and starting over at 0 would starve it.
 	bCameraFeedOpen = false;
 	bCameraFeedRequestFromUser = false;
+	bLastCameraFeedRequestChanged = true;
 }
 
 void URammsBridgeSubsystem::Deinitialize()
@@ -308,6 +309,7 @@ bool URammsBridgeSubsystem::ParseDetectedObjectsJson(const FString& DetectedObje
 
 void URammsBridgeSubsystem::SetCameraFeedOpen(bool bOpen)
 {
+	bLastCameraFeedRequestChanged = bOpen != bCameraFeedOpen;
 	bCameraFeedOpen = bOpen;
 	bCameraFeedRequestFromUser = false;
 	OnCameraFeedRequested.Broadcast(bOpen);
@@ -315,6 +317,7 @@ void URammsBridgeSubsystem::SetCameraFeedOpen(bool bOpen)
 
 void URammsBridgeSubsystem::SetCameraFeedOpenByUser(bool bOpen)
 {
+	bLastCameraFeedRequestChanged = bOpen != bCameraFeedOpen;
 	bCameraFeedOpen = bOpen;
 	bCameraFeedRequestFromUser = true;
 	OnCameraFeedRequested.Broadcast(bOpen);
