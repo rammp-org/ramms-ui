@@ -16,6 +16,7 @@ class UHorizontalBox;
 class USizeBox;
 class USlider;
 class UTextBlock;
+class UUniformGridPanel;
 
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnRammsSettingsBoolChanged, bool);
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnRammsSettingsIndexChanged, int32);
@@ -78,7 +79,11 @@ public:
 	void HandleClicked();
 };
 
-/** A row of mutually exclusive choices, the chosen one filled. */
+/**
+ * A row of mutually exclusive choices, the chosen one filled. When the labels do not fit side by side
+ * (a larger interface size, more choices), the choices go into two columns, and into one if even two
+ * do not fit: every label stays whole and readable rather than being squeezed or overlapping.
+ */
 UCLASS(NotBlueprintable)
 class RAMMSUI_API URammsSettingsSegmented : public UUserWidget
 {
@@ -94,6 +99,10 @@ public:
 
 	int32 GetNumOptions() const { return Buttons.Num(); }
 
+	/** For tests: how many choices sit side by side now (all of them, 2 or 1). */
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
+	int32 GetColumns() const { return Columns; }
+
 	/** Fires when the user picks a different choice. */
 	FOnRammsSettingsIndexChanged OnSelectionChanged;
 
@@ -105,12 +114,24 @@ public:
 
 protected:
 	virtual void NativeOnInitialized() override;
+	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
 
 private:
 	void StyleSegments();
 
+	/** Put each choice in its cell for this many columns. */
+	void ArrangeColumns(int32 InColumns);
+
+	/** The width a choice needs: its widest label (in the chosen, heavier weight) and a margin. */
+	float GetCellWidthNeeded() const;
+
 	UPROPERTY(Transient)
-	TObjectPtr<UHorizontalBox> Row;
+	TObjectPtr<UUniformGridPanel> Grid;
+
+	int32 Columns = 0;
+
+	/** The width the columns were last chosen for; they are chosen again when it changes. */
+	float LaidOutWidth = -1.0f;
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UButton>> Buttons;

@@ -13,6 +13,11 @@
 #include "Components/Slider.h"
 #include "Components/Spacer.h"
 #include "Components/TextBlock.h"
+#include "Components/UniformGridPanel.h"
+#include "Components/UniformGridSlot.h"
+#include "Fonts/FontMeasure.h"
+#include "Framework/Application/SlateApplication.h"
+#include "Rendering/SlateRenderer.h"
 #include "RammsSettingsTheme.h"
 
 using namespace RammsSettingsTheme;
@@ -130,22 +135,88 @@ void URammsSettingsSegmented::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
 
+	// 6 between the frame and a choice and between two choices: half of it the frame's, half each cell's.
 	UBorder* Frame = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
 	Frame->SetBrush(RoundedBrush(ControlTrack() * FLinearColor(1, 1, 1, 0.6f), ControlRadius + 6.0f));
-	Frame->SetPadding(FMargin(6.0f));
+	Frame->SetPadding(FMargin(3.0f));
 	WidgetTree->RootWidget = Frame;
 
-	Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-	Frame->SetContent(Row);
+	// A uniform grid: the cells are equal, as the choices are peers.
+	Grid = WidgetTree->ConstructWidget<UUniformGridPanel>(UUniformGridPanel::StaticClass());
+	Grid->SetSlotPadding(FMargin(3.0f));
+	Frame->SetContent(Grid);
+}
+
+float URammsSettingsSegmented::GetCellWidthNeeded() const
+{
+	if (!FSlateApplication::IsInitialized())
+	{
+		return 0.0f;
+	}
+	const TSharedRef<FSlateFontMeasure> Measure = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+	const FSlateFontInfo				Heaviest = Font(ControlTextSize, TEXT("SemiBold"));
+	float								Widest = 0.0f;
+	for (const UTextBlock* Label : Labels)
+	{
+		if (Label)
+		{
+			Widest = FMath::Max(Widest, static_cast<float>(Measure->Measure(Label->GetText(), Heaviest).X));
+		}
+	}
+	// A margin inside the fill on each side, so the chosen pill never sits tight on its label.
+	return Widest + 2.0f * 10.0f + 6.0f;
+}
+
+void URammsSettingsSegmented::ArrangeColumns(int32 InColumns)
+{
+	Columns = FMath::Clamp(InColumns, 1, FMath::Max(1, Buttons.Num()));
+	for (int32 I = 0; I < Buttons.Num(); ++I)
+	{
+		if (UUniformGridSlot* Cell = Cast<UUniformGridSlot>(Buttons[I]->Slot))
+		{
+			Cell->SetRow(I / Columns);
+			Cell->SetColumn(I % Columns);
+		}
+	}
+}
+
+void URammsSettingsSegmented::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
+{
+	Super::NativeTick(MyGeometry, InDeltaTime);
+	// The width the panel gives the control, in its own units, so the interface size is already in it.
+	const float Width = MyGeometry.GetLocalSize().X;
+	if (Width <= 1.0f || Buttons.Num() == 0 || FMath::IsNearlyEqual(Width, LaidOutWidth, 0.5f))
+	{
+		return;
+	}
+	LaidOutWidth = Width;
+	const float Cell = GetCellWidthNeeded();
+	const float Inner = Width - 6.0f; // the frame's padding
+	const int32 All = Buttons.Num();
+	// All side by side; else two columns (a 2 x 2 grid for four); else one.
+	int32 Wanted = 1;
+	if (All * Cell <= Inner)
+	{
+		Wanted = All;
+	}
+	else if (All > 2 && 2 * Cell <= Inner)
+	{
+		Wanted = 2;
+	}
+	if (Wanted != Columns)
+	{
+		ArrangeColumns(Wanted);
+	}
 }
 
 void URammsSettingsSegmented::SetOptions(const TArray<FText>& InLabels)
 {
-	if (!Row)
+	if (!Grid)
 	{
 		return;
 	}
-	Row->ClearChildren();
+	Grid->ClearChildren();
+	LaidOutWidth = -1.0f;
 	Buttons.Reset();
 	Labels.Reset();
 	Clicks.Reset();
@@ -166,16 +237,17 @@ void URammsSettingsSegmented::SetOptions(const TArray<FText>& InLabels)
 		Text->SetJustification(ETextJustify::Center);
 		RammsSettingsTheme::SetCentredContent(Box, Text);
 
-		if (UHorizontalBoxSlot* SegmentSlot = Row->AddChildToHorizontalBox(Segment))
+		if (UUniformGridSlot* SegmentSlot = Grid->AddChildToUniformGrid(Segment, 0, I))
 		{
-			// Equal widths: the choices are peers, and equal sizes say so.
-			SegmentSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-			SegmentSlot->SetPadding(FMargin(I == 0 ? 0.0f : 3.0f, 0.0f, I == InLabels.Num() - 1 ? 0.0f : 3.0f, 0.0f));
+			SegmentSlot->SetHorizontalAlignment(HAlign_Fill);
+			SegmentSlot->SetVerticalAlignment(VAlign_Fill);
 		}
 		Buttons.Add(Segment);
 		Labels.Add(Text);
 		Clicks.Add(Click);
 	}
+	// Side by side until the first tick knows the width.
+	Columns = InLabels.Num();
 	StyleSegments();
 }
 
