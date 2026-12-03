@@ -12,12 +12,9 @@
 #include "EngineUtils.h"
 #include "HAL/IConsoleManager.h"
 #include "HAL/PlatformTime.h"
-#include "Engine/Texture2D.h"
 #include "Kismet/GameplayStatics.h"
-#include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/Material.h"
 #include "Misc/Crc.h"
-#include "UObject/ConstructorHelpers.h"
 #include "RammsCameraStreamSettings.h"
 #include "RammsDetectionWorldMarkers.h"
 #include "RammsStreamCameraBridge.h"
@@ -32,13 +29,6 @@ struct ARammsDepthSheet::FBuildResult
 	FDynamicMesh3 Mesh;
 	FTransform	  Pose;
 	double		  BuildMs = 0.0;
-
-	// The colour frame the sheet was textured with (ColorMode Camera), taken with the depth frame.
-	bool		  bTextured = false;
-	TArray<uint8> ColorBytes;
-	int32		  ColorWidth = 0;
-	int32		  ColorHeight = 0;
-	EPixelFormat  ColorFormat = PF_Unknown;
 };
 
 namespace RammsDepthSheet
@@ -96,23 +86,6 @@ namespace RammsDepthSheet
 			}
 			UE_LOG(LogRammsDepthSheet, Display, TEXT("Depth sheet %s"), bOn ? TEXT("on") : TEXT("off"));
 		}));
-
-	static FAutoConsoleCommandWithWorldAndArgs DepthSheetColorCommand(
-		TEXT("Ramms.DepthSheet.Color"),
-		TEXT("What colours the depth sheet: Ramms.DepthSheet.Color camera|normal|distance."),
-		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World) {
-			if (!World || Args.Num() == 0)
-			{
-				UE_LOG(LogRammsDepthSheet, Display, TEXT("Ramms.DepthSheet.Color camera|normal|distance"));
-				return;
-			}
-			const FString& Arg = Args[0];
-			const ERammsDepthSheetColor Mode = Arg.StartsWith(TEXT("n"), ESearchCase::IgnoreCase) ? ERammsDepthSheetColor::Normal
-				: Arg.StartsWith(TEXT("d"), ESearchCase::IgnoreCase)							  ? ERammsDepthSheetColor::Distance
-																								  : ERammsDepthSheetColor::Camera;
-			ARammsDepthSheet::SetDepthSheetsColorMode(World, Mode);
-			UE_LOG(LogRammsDepthSheet, Display, TEXT("Depth sheet colour: %s"), *UEnum::GetDisplayValueAsText(Mode).ToString());
-		}));
 } // namespace RammsDepthSheet
 
 ARammsDepthSheet::ARammsDepthSheet()
@@ -132,10 +105,6 @@ ARammsDepthSheet::ARammsDepthSheet()
 	MeshComponent->SetGenerateOverlapEvents(false);
 	MeshComponent->SetCastShadow(false);
 	MeshComponent->SetVisibility(false);
-
-	// In /RammsUI/Materials, which the game always cooks.
-	static ConstructorHelpers::FObjectFinder<UMaterialInterface> DefaultLook(TEXT("/RammsUI/Materials/M_DepthSheet.M_DepthSheet"));
-	DefaultMaterial = DefaultLook.Object;
 }
 
 void ARammsDepthSheet::BeginPlay()
@@ -148,7 +117,6 @@ void ARammsDepthSheet::BeginPlay()
 void ARammsDepthSheet::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	ReleaseDepthBytes();
-	ReleaseColorBytes();
 	// The build holds copies only, never this actor: nothing to wait for, the result is dropped.
 	bBuildInFlight = false;
 	PendingBuild.Reset();
@@ -157,22 +125,13 @@ void ARammsDepthSheet::EndPlay(const EEndPlayReason::Type EndPlayReason)
 
 void ARammsDepthSheet::ApplyLook()
 {
-	if (!Material && DefaultMaterial && !LookInstance)
-	{
-		LookInstance = UMaterialInstanceDynamic::Create(DefaultMaterial, this);
-	}
-	UMaterialInterface* Look = Material ? Material.Get() : (LookInstance ? static_cast<UMaterialInterface*>(LookInstance) : DefaultMaterial.Get());
+	UMaterialInterface* Look = Material;
 	if (!Look && GEngine)
 	{
 		Look = GEngine->VertexColorMaterial;
 	}
 	MeshComponent->SetMaterial(0, Look);
-	// Never the component's own vertex colour override: it draws with a class-wide material that only
-	// the editor's modelling tools set (UBaseDynamicMeshComponent::SetDefaultVertexColorMaterial). In a
-	// game, the Jetson's package or -game, it is null and the renderer crashes on the sheet's first
-	// frame. M_DepthSheet shows the vertex colours itself.
-	MeshComponent->SetColorOverrideMode(EDynamicMeshComponentColorOverrideMode::None);
-	UpdateLookParams();
+	MeshComponent->SetColorOverrideMode(Material ? EDynamicMeshComponentColorOverrideMode::None : EDynamicMeshComponentColorOverrideMode::VertexColors);
 	MeshComponent->SetTwoSided(bTwoSided);
 	MeshComponent->SetShadowsEnabled(false);
 }
@@ -197,56 +156,9 @@ void ARammsDepthSheet::SetDepthSheetEnabled(bool bEnable)
 	else
 	{
 		ReleaseDepthBytes();
-		ReleaseColorBytes();
 		SetStatus(TEXT("off"));
 	}
 	OnDepthSheetToggled.Broadcast(bEnable);
-}
-
-void ARammsDepthSheet::SetColorMode(ERammsDepthSheetColor NewMode)
-{
-	if (ColorMode == NewMode)
-	{
-		return;
-	}
-	ColorMode = NewMode;
-	if (ColorMode != ERammsDepthSheetColor::Camera)
-	{
-		ReleaseColorBytes();
-	}
-	bHasLastFrame = false; // rebuild at once, in the new colours
-	UpdateLookParams();
-}
-
-void ARammsDepthSheet::SetDepthSheetsColorMode(const UObject* WorldContextObject, ERammsDepthSheetColor NewMode)
-{
-	if (UWorld* World = GEngine ? GEngine->GetWorldFromContextObject(WorldContextObject, EGetWorldErrorMode::LogAndReturnNull) : nullptr)
-	{
-		for (TActorIterator<ARammsDepthSheet> It(World); It; ++It)
-		{
-			It->SetColorMode(NewMode);
-		}
-	}
-}
-
-FString ARammsDepthSheet::GetResolvedColorStreamID() const
-{
-	return ResolvedColorStream;
-}
-
-void ARammsDepthSheet::UpdateLookParams()
-{
-	if (!LookInstance)
-	{
-		return;
-	}
-	const bool bShowImage = ColorMode == ERammsDepthSheetColor::Camera && bLastBuildTextured && CameraTexture;
-	if (CameraTexture)
-	{
-		LookInstance->SetTextureParameterValue(TEXT("CameraImage"), CameraTexture);
-	}
-	LookInstance->SetScalarParameterValue(TEXT("TextureAmount"), bShowImage ? 1.0f : 0.0f);
-	LookInstance->SetScalarParameterValue(TEXT("NormalAmount"), ColorMode == ERammsDepthSheetColor::Normal ? 1.0f : 0.0f);
 }
 
 bool ARammsDepthSheet::ToggleDepthSheet()
@@ -418,99 +330,6 @@ void ARammsDepthSheet::RequestDepthBytes(UObject* ProviderObject)
 	}
 }
 
-void ARammsDepthSheet::RequestColorBytes(UObject* ProviderObject)
-{
-	// As RequestDepthBytes, for every stream's bytes (the colour frames among them).
-	AActor* ProviderOwner = Cast<AActor>(ProviderObject);
-	if (!ProviderOwner)
-	{
-		if (const UActorComponent* Component = Cast<UActorComponent>(ProviderObject))
-		{
-			ProviderOwner = Component->GetOwner();
-		}
-	}
-	URammsStreamCameraBridge* Bridge = ProviderOwner ? ProviderOwner->FindComponentByClass<URammsStreamCameraBridge>() : nullptr;
-	if (Bridge == ColorBytesBridge.Get())
-	{
-		return;
-	}
-	ReleaseColorBytes();
-	if (Bridge)
-	{
-		Bridge->RequestRawDataForwarding();
-		ColorBytesBridge = Bridge;
-	}
-}
-
-void ARammsDepthSheet::ReleaseColorBytes()
-{
-	if (URammsStreamCameraBridge* Bridge = ColorBytesBridge.Get())
-	{
-		Bridge->ReleaseRawDataForwarding();
-	}
-	ColorBytesBridge.Reset();
-}
-
-FString ARammsDepthSheet::FindColorStream(IRammsCameraProvider& Provider, const FRammsCameraStreamInfo& Depth) const
-{
-	FRammsCameraStreamInfo Info;
-	if (!ColorStreamID.IsEmpty())
-	{
-		return Provider.GetStreamInfo(ColorStreamID, Info) ? ColorStreamID : FString();
-	}
-	// The depth camera's colour sibling: the stream bridge groups a camera's streams.
-	if (!Depth.GroupID.IsEmpty())
-	{
-		for (const FRammsCameraStreamInfo& Candidate : Provider.GetAvailableStreams())
-		{
-			if (Candidate.GroupID == Depth.GroupID && Candidate.StreamID != Depth.StreamID && !Candidate.bIsDepth
-				&& Candidate.StreamRole == ERammsStreamRole::Color)
-			{
-				return Candidate.StreamID;
-			}
-		}
-	}
-	if (const URammsCameraStreamSettings* Settings = GetDefault<URammsCameraStreamSettings>())
-	{
-		if (!Settings->SceneColorStreamID.IsEmpty() && Provider.GetStreamInfo(Settings->SceneColorStreamID, Info))
-		{
-			return Settings->SceneColorStreamID;
-		}
-	}
-	return FString();
-}
-
-void ARammsDepthSheet::UploadCameraImage(FBuildResult& Result)
-{
-	const int32 Width = Result.ColorWidth, Height = Result.ColorHeight;
-	if (Width <= 0 || Height <= 0 || Result.ColorBytes.Num() != Width * Height * 4)
-	{
-		return;
-	}
-	if (!CameraTexture || CameraTexture->GetSizeX() != Width || CameraTexture->GetSizeY() != Height
-		|| CameraTexture->GetPixelFormat() != Result.ColorFormat)
-	{
-		CameraTexture = UTexture2D::CreateTransient(Width, Height, Result.ColorFormat, TEXT("DepthSheetCameraImage"));
-		if (!CameraTexture)
-		{
-			return;
-		}
-		CameraTexture->SRGB = true; // a camera image, as the camera widgets show it
-		CameraTexture->Filter = TF_Bilinear;
-		CameraTexture->AddressX = TA_Clamp;
-		CameraTexture->AddressY = TA_Clamp;
-		CameraTexture->UpdateResource();
-	}
-	// The render thread reads the bytes after this returns: its own copy, freed when it is done.
-	uint8* Bytes = static_cast<uint8*>(FMemory::Malloc(Result.ColorBytes.Num()));
-	FMemory::Memcpy(Bytes, Result.ColorBytes.GetData(), Result.ColorBytes.Num());
-	FUpdateTextureRegion2D* Region = new FUpdateTextureRegion2D(0, 0, 0, 0, Width, Height);
-	CameraTexture->UpdateTextureRegions(0, 1, Region, Width * 4, 4, Bytes, [](uint8* Data, const FUpdateTextureRegion2D* Regions) {
-		FMemory::Free(Data);
-		delete Regions;
-	});
-}
-
 void ARammsDepthSheet::ReleaseDepthBytes()
 {
 	if (URammsStreamCameraBridge* Bridge = DepthBytesBridge.Get())
@@ -627,52 +446,9 @@ void ARammsDepthSheet::TryStartBuild()
 	Input.FillMaxObjectWidth = FillMaxObjectWidth;
 	Input.FilledBrightness = FilledBrightness;
 
-	// The colour frame to texture it with, taken now with the depth: it stays on this geometry, where
-	// the live image would slide over it between rebuilds.
-	TSharedPtr<FBuildResult> Colour = MakeShared<FBuildResult>();
-	ResolvedColorStream.Reset();
-	if (ColorMode == ERammsDepthSheetColor::Camera)
-	{
-		ResolvedColorStream = FindColorStream(*Provider, Depth);
-		FRammsCameraStreamInfo ColorInfo;
-		if (!ResolvedColorStream.IsEmpty() && Provider->GetStreamInfo(ResolvedColorStream, ColorInfo))
-		{
-			RequestColorBytes(ProviderObject);
-			const TArray<uint8>* ColorRaw = nullptr;
-			EPixelFormat		 ColorFormat = PF_Unknown;
-			if (Provider->GetStreamRawData(ResolvedColorStream, ColorRaw, ColorFormat) && ColorRaw
-				&& (ColorFormat == PF_B8G8R8A8 || ColorFormat == PF_R8G8B8A8) && ColorInfo.Width > 0 && ColorInfo.Height > 0
-				&& ColorRaw->Num() == ColorInfo.Width * ColorInfo.Height * 4)
-			{
-				Colour->bTextured = true;
-				Colour->ColorBytes = *ColorRaw;
-				Colour->ColorWidth = ColorInfo.Width;
-				Colour->ColorHeight = ColorInfo.Height;
-				Colour->ColorFormat = ColorFormat;
-				Input.bTextured = true;
-				// The colour camera's own calibration and pose, when it has them: each vertex is projected
-				// into it. Without them the colour is taken to be registered to the depth.
-				if (ColorInfo.bHasExtrinsic && ColorInfo.Intrinsics.Num() >= 4)
-				{
-					FTransform DepthPose = Pose, ColorPose = ColorInfo.Extrinsic;
-					DepthPose.SetScale3D(FVector::OneVector);
-					ColorPose.SetScale3D(FVector::OneVector);
-					Input.bProjectToColor = true;
-					Input.ColorIntrinsics = FVector4(ColorInfo.Intrinsics[0], ColorInfo.Intrinsics[1], ColorInfo.Intrinsics[2], ColorInfo.Intrinsics[3]);
-					Input.ColorSize = FVector2D(ColorInfo.Width, ColorInfo.Height);
-					Input.DepthToColor = DepthPose.GetRelativeTransform(ColorPose);
-				}
-			}
-		}
-	}
-	else
-	{
-		ReleaseColorBytes();
-	}
-
 	bBuildInFlight = true;
-	PendingBuild = Async(EAsyncExecution::ThreadPool, [Input = MoveTemp(Input), Pose, Colour]() -> TSharedPtr<FBuildResult> {
-		TSharedPtr<FBuildResult> Result = Colour;
+	PendingBuild = Async(EAsyncExecution::ThreadPool, [Input = MoveTemp(Input), Pose]() -> TSharedPtr<FBuildResult> {
+		TSharedPtr<FBuildResult> Result = MakeShared<FBuildResult>();
 		const double			 Start = FPlatformTime::Seconds();
 		BuildSheet(Input, Result->Mesh);
 		Result->Pose = Pose;
@@ -688,12 +464,6 @@ void ARammsDepthSheet::ApplyBuild(FBuildResult& Result)
 	MeshComponent->SetWorldTransform(Pose);
 	TriangleCount = Result.Mesh.TriangleCount();
 	LastBuildMs = static_cast<float>(Result.BuildMs);
-	if (Result.bTextured)
-	{
-		UploadCameraImage(Result);
-	}
-	bLastBuildTextured = Result.bTextured && CameraTexture != nullptr;
-	UpdateLookParams();
 	++BuildCount;
 	MeshComponent->SetMesh(MoveTemp(Result.Mesh));
 	SetStatus(TriangleCount > 0 ? FString() : TEXT("the depth frame had nothing in range"));
@@ -791,43 +561,13 @@ void ARammsDepthSheet::BuildSheet(const FBuildInput& Input, FDynamicMesh3& Mesh)
 				const FVector2D Normalized((Col * Stride + 0.5) / Input.Width, (Row * Stride + 0.5) / Input.Height);
 				const FVector	Local = URammsDetectionWorldMarkers::UnprojectToCameraLocal(Normalized, D, Input.Intrinsics, Input.IntrinsicsSize);
 				Vid[Cell] = Mesh.AppendVertex(Local);
-				const bool bFilled = &Depths == &Back && Kind[Cell] == Behind;
-				// Where the colour image saw this point: its UV, and alpha 1 to show the image there (the
-				// default material's TextureAmount). Off the image, behind the colour camera, or on the
-				// filled-in background (where the image shows the object in front), alpha 0.
-				FVector2f UV(Normalized);
-				float	  ImageWeight = 0.0f;
-				if (Input.bTextured)
-				{
-					bool bInView = true;
-					if (Input.bProjectToColor)
-					{
-						const FVector P = Input.DepthToColor.TransformPosition(Local);
-						bInView = P.X > 1.0 && Input.ColorSize.X > 0.0 && Input.ColorSize.Y > 0.0;
-						if (bInView)
-						{
-							// UnprojectToCameraLocal inverted: Local = (depth, CamX, -CamY), CamX = (u - cx) * depth / fx.
-							UV = FVector2f(
-								static_cast<float>((Input.ColorIntrinsics.Z + Input.ColorIntrinsics.X * P.Y / P.X) / Input.ColorSize.X),
-								static_cast<float>((Input.ColorIntrinsics.W - Input.ColorIntrinsics.Y * P.Z / P.X) / Input.ColorSize.Y));
-						}
-					}
-					bInView = bInView && UV.X >= 0.0f && UV.X <= 1.0f && UV.Y >= 0.0f && UV.Y <= 1.0f;
-					ImageWeight = (bInView && !bFilled) ? 1.0f : 0.0f;
-				}
-				UVs->AppendElement(UV);
+				UVs->AppendElement(FVector2f(Normalized));
 				FLinearColor C = FLinearColor::LerpUsingHSV(Input.NearColor, Input.FarColor, FMath::Clamp((D - Nearest) / Span, 0.0f, 1.0f));
-				if (bFilled)
+				if (&Depths == &Back && Kind[Cell] == Behind)
 				{
-					// A guess, and shown as one: dimmer, and grey under the camera image, which saw the
-					// object here, not what is behind it.
-					C = Input.bTextured ? FLinearColor(0.3f, 0.31f, 0.33f) : C * Input.FilledBrightness;
+					C *= Input.FilledBrightness; // a guess, and shown as one
 				}
-				else if (Input.bTextured && ImageWeight < 0.5f)
-				{
-					C = FLinearColor(0.3f, 0.31f, 0.33f); // the depth camera saw it, the colour camera didn't
-				}
-				Colors->AppendElement(FVector4f(C.R, C.G, C.B, ImageWeight));
+				Colors->AppendElement(FVector4f(C.R, C.G, C.B, 1.0f));
 			}
 		}
 		const auto AddTriangle = [&](int32 GA, int32 GB, int32 GC) {

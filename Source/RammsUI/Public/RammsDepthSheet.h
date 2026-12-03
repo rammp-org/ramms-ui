@@ -40,10 +40,8 @@
 #include "RammsDepthSheet.generated.h"
 
 class UDynamicMeshComponent;
-class UMaterialInstanceDynamic;
 class UMaterialInterface;
 class URammsStreamCameraBridge;
-class UTexture2D;
 
 namespace UE::Geometry
 {
@@ -51,23 +49,6 @@ namespace UE::Geometry
 }
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnRammsDepthSheetToggled, bool, bEnabled);
-
-/** What colours the sheet, with its default material. */
-UENUM(BlueprintType)
-enum class ERammsDepthSheetColor : uint8
-{
-	/**
-	 * The scene camera's image, as it was when the depth frame was taken (a copy made with each
-	 * rebuild, so the picture stays on the geometry it was taken with). The filled-in background
-	 * behind near objects is grey: the camera saw the object there, not the wall. Distance, when no
-	 * colour stream is found.
-	 */
-	Camera UMETA(DisplayName = "Camera image"),
-	/** Which way each surface faces, in the world: floor, walls and the sides of objects each their own colour. */
-	Normal UMETA(DisplayName = "Surface direction"),
-	/** Near (NearColor) to far (FarColor). */
-	Distance UMETA(DisplayName = "Distance"),
-};
 
 UCLASS(Blueprintable, meta = (DisplayName = "RAMMS Depth Sheet"))
 class RAMMSUI_API ARammsDepthSheet : public AActor
@@ -179,40 +160,12 @@ public:
 	// -- Look --------------------------------------------------------------------
 
 	/**
-	 * The sheet's material. Empty: M_DepthSheet, an unlit two-sided material that shows the vertex
-	 * colours, with the vertices coloured by depth (NearColor to FarColor) so the shape reads with no
-	 * lighting to speak of. The mesh also carries UVs (0..1 across the depth image), for a material
-	 * that samples the camera image.
+	 * The sheet's material. Empty: the engine's vertex colour material, with the vertices coloured
+	 * by depth (NearColor to FarColor) so the shape reads with no lighting to speak of. The mesh
+	 * also carries UVs (0..1 across the depth image), for a material that samples the camera image.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Depth Sheet")
 	TObjectPtr<UMaterialInterface> Material;
-
-	/** What colours the sheet, with the default material (M_DepthSheet). SetColorMode changes it while it runs. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "RAMMS|Depth Sheet")
-	ERammsDepthSheetColor ColorMode = ERammsDepthSheetColor::Camera;
-
-	/**
-	 * The colour stream for ColorMode Camera. Empty: the depth stream's colour sibling (same group),
-	 * else the scene camera's colour stream from the camera stream settings.
-	 */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Depth Sheet")
-	FString ColorStreamID;
-
-	/** Change ColorMode; the next rebuild uses it. */
-	UFUNCTION(BlueprintCallable, Category = "RAMMS|Depth Sheet")
-	void SetColorMode(ERammsDepthSheetColor NewMode);
-
-	/** Every depth sheet's ColorMode: for a UI button or the console. */
-	UFUNCTION(BlueprintCallable, Category = "RAMMS|Depth Sheet", meta = (WorldContext = "WorldContextObject"))
-	static void SetDepthSheetsColorMode(const UObject* WorldContextObject, ERammsDepthSheetColor NewMode);
-
-	/** The colour stream ColorMode Camera reads (empty when there is none). */
-	UFUNCTION(BlueprintPure, Category = "RAMMS|Depth Sheet")
-	FString GetResolvedColorStreamID() const;
-
-	/** Whether the last rebuild was textured with the camera image (ColorMode Camera and a colour frame to hand). */
-	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Transient, Category = "RAMMS|Depth Sheet")
-	bool bLastBuildTextured = false;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Depth Sheet")
 	FLinearColor NearColor = FLinearColor(1.0f, 0.45f, 0.1f);
@@ -271,17 +224,6 @@ public:
 		bool			  bFillBehindObjects = true;
 		float			  FillMaxObjectWidth = 0.35f;
 		float			  FilledBrightness = 0.5f;
-
-		/**
-		 * Texture the sheet with a colour image: every vertex gets the UV of its point in that image,
-		 * and alpha 1 where the image saw it (0 off the image, and on the filled-in background).
-		 */
-		bool bTextured = false;
-		/** Project into the colour camera (its intrinsics, and the pose relative to the depth camera's). Off: the colour image is registered to the depth, and the depth UVs serve. */
-		bool	   bProjectToColor = false;
-		FVector4   ColorIntrinsics = FVector4::Zero();
-		FVector2D  ColorSize = FVector2D::ZeroVector;
-		FTransform DepthToColor = FTransform::Identity;
 	};
 
 	/** Build the sheet in the camera's Unreal-local frame (X along the view, Y right, Z up; cm). */
@@ -320,21 +262,6 @@ private:
 
 	void RequestDepthBytes(UObject* ProviderObject);
 	void ReleaseDepthBytes();
-
-	/** Colour bytes, for ColorMode Camera: the stream bridge forwards them only while asked. */
-	void RequestColorBytes(UObject* ProviderObject);
-	void ReleaseColorBytes();
-
-	/** The colour stream for ColorMode Camera, in this provider (empty if none). */
-	FString FindColorStream(IRammsCameraProvider& Provider, const FRammsCameraStreamInfo& Depth) const;
-
-	/** Put this build's colour frame in CameraTexture (made or remade at its size and format). */
-	void UploadCameraImage(FBuildResult& Result);
-
-	/** The default material's parameters for ColorMode and the last build. */
-	void UpdateLookParams();
-
-	FString ResolvedColorStream;
 	void SetStatus(const FString& NewStatus);
 	void ApplyLook();
 
@@ -347,18 +274,5 @@ private:
 	bool							  bBuildInFlight = false;
 
 	TWeakObjectPtr<URammsStreamCameraBridge> DepthBytesBridge;
-	TWeakObjectPtr<URammsStreamCameraBridge> ColorBytesBridge;
 	TWeakObjectPtr<UObject>					 CachedProvider;
-
-	/** The default material's instance: its CameraImage, TextureAmount and NormalAmount follow ColorMode. */
-	UPROPERTY(Transient)
-	TObjectPtr<UMaterialInstanceDynamic> LookInstance;
-
-	/** The colour frame of the sheet now shown. */
-	UPROPERTY(Transient)
-	TObjectPtr<UTexture2D> CameraTexture;
-
-	/** M_DepthSheet: the look when Material is empty. */
-	UPROPERTY(Transient)
-	TObjectPtr<UMaterialInterface> DefaultMaterial;
 };
