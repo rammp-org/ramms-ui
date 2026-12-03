@@ -102,6 +102,7 @@ private:
 	FVector2D						   LastFrameSize = FVector2D::ZeroVector;
 	double							   LastMoveTime = -1.0e9;
 	bool							   bWasMoving = false;
+	bool							   bMovedThisTick = false;
 	int32							   PressesIgnored = 0;
 
 	UPROPERTY(Transient)

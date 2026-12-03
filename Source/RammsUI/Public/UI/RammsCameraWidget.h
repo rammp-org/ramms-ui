@@ -384,6 +384,8 @@ protected:
 	/** Where on the image (0..1) the press started, and on which stream: the tap reports that point,
 	 *  measured when the finger went down, and is dropped if the stream changes before it lifts. */
 	FVector2D ImagePressNormalized = FVector2D::ZeroVector;
+	/** A press CancelImagePress dropped, whose release is still to come (and is taken, to let the pointer go). */
+	bool	  bImagePressCancelled = false;
 	FString	  ImagePressStream;
 	double	  ImagePressTime = 0.0;
 	float	  ImagePressTravel = 0.0f;
@@ -572,6 +574,9 @@ protected:
 
 	/** Start StreamToStart on every provider; true if one has it. Remembers it if it was inactive. */
 	bool ActivateStream(const FString& StreamToStart);
+
+	/** Forget any image press, cancelled or not (capture lost, destructed, a release handled). */
+	void ResetImagePress();
 
 	/** Stop StreamToStop, if this widget switched it on (see StreamsActivatedHere). */
 	void ReleaseStream(const FString& StreamToStop);
@@ -857,8 +862,8 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Camera|Detection")
 	bool IsImageTapAt(FVector2D ScreenPosition) const;
 
-	/** Forget an image press in progress without sending a tap (capture lost, destructed, or the
-	 *  image moved under the finger: see URammsCameraOverlayPortal). */
+	/** Drop an image press in progress without sending a tap (the image moved under the finger: see
+	 *  URammsCameraOverlayPortal). Its release still comes to this widget, which lets the pointer go. */
 	UFUNCTION(BlueprintCallable, Category = "Camera|Detection")
 	void CancelImagePress();
 

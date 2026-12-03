@@ -768,7 +768,7 @@ void URammsCameraWidget::NativeDestruct()
 	UE_LOG(LogRammsCameraWidget, Log, TEXT("[%s] NativeDestruct: StreamID='%s' Subscriptions=%d"),
 		*GetName(), *StreamID, ProviderSubscriptions.Num());
 
-	CancelImagePress();
+	ResetImagePress();
 	UnregisterCorner();
 	StopStream();
 
@@ -2723,13 +2723,26 @@ void URammsCameraWidget::NativeOnMouseCaptureLost(const FCaptureLostEvent& Captu
 {
 	// Our own release lets go of the pointer after the press has ended; anything else means the
 	// press was taken away, so the next press on the image must not be refused as already active.
-	CancelImagePress();
+	ResetImagePress();
 	Super::NativeOnMouseCaptureLost(CaptureLostEvent);
 }
 
 void URammsCameraWidget::CancelImagePress()
 {
+	// The pointer is still this widget's (it captured it): its release must still come here, to let it
+	// go, but sends nothing.
+	if (bImagePress)
+	{
+		bImagePress = false;
+		bImagePressCancelled = true;
+		ImagePressStream.Reset();
+	}
+}
+
+void URammsCameraWidget::ResetImagePress()
+{
 	bImagePress = false;
+	bImagePressCancelled = false;
 	ImagePressPointer = INDEX_NONE;
 	ImagePressStream.Reset();
 }
@@ -2737,6 +2750,10 @@ void URammsCameraWidget::CancelImagePress()
 bool URammsCameraWidget::BeginImagePress(const FPointerEvent& PointerEvent)
 {
 	FVector2D Normalized;
+	if (bImagePressCancelled)
+	{
+		ResetImagePress(); // a new press: the cancelled one's release won't come to this widget now
+	}
 	if (bImagePress || !IsImageTapAt(PointerEvent.GetScreenSpacePosition())
 		|| !BBoxOverlay->ScreenToPaneNormalized(PointerEvent.GetScreenSpacePosition(), BBoxOverlay->MarkerPane, Normalized))
 	{
@@ -2755,12 +2772,18 @@ bool URammsCameraWidget::BeginImagePress(const FPointerEvent& PointerEvent)
 
 bool URammsCameraWidget::EndImagePress(const FGeometry& InGeometry, const FPointerEvent& PointerEvent)
 {
-	if (!bImagePress || PointerEvent.IsTouchEvent() != bImagePressTouch || static_cast<int32>(PointerEvent.GetPointerIndex()) != ImagePressPointer)
+	const bool bThisPointer = PointerEvent.IsTouchEvent() == bImagePressTouch && static_cast<int32>(PointerEvent.GetPointerIndex()) == ImagePressPointer;
+	if (bImagePressCancelled && bThisPointer)
+	{
+		ResetImagePress(); // the cancelled press's release: handled (the pointer is let go), no tap
+		return true;
+	}
+	if (!bImagePress || !bThisPointer)
 	{
 		return false;
 	}
 	const FString PressStream = ImagePressStream;
-	CancelImagePress();
+	ResetImagePress();
 	ImagePressTravel = FMath::Max(ImagePressTravel, static_cast<float>(FVector2D::Distance(ImagePressStart, PointerEvent.GetScreenSpacePosition())));
 	// A tap, not a drag or a long press: about the 3D view's allowance (in screen pixels, scaled by
 	// the widget's DPI scale).

@@ -149,6 +149,7 @@ void URammsCameraOverlayPortal::WatchFrameMoves()
 		&& (!Position.Equals(LastFramePosition, 0.5) || !Size.Equals(LastFrameSize, 0.5));
 	LastFramePosition = Position;
 	LastFrameSize = Size;
+	bMovedThisTick = bMoved;
 	if (bMoved)
 	{
 		LastMoveTime = FPlatformTime::Seconds();
@@ -156,7 +157,8 @@ void URammsCameraOverlayPortal::WatchFrameMoves()
 		{
 			bWasMoving = true;
 			// A press on the image already under way was aimed at where the image was.
-			if (URammsCameraWidget* Found = Camera.Get())
+			URammsCameraWidget* Found = Camera.Get();
+			if (bIgnorePressesWhileMoving && Found)
 			{
 				Found->CancelImagePress();
 			}
@@ -170,7 +172,8 @@ void URammsCameraOverlayPortal::WatchFrameMoves()
 
 bool URammsCameraOverlayPortal::IsFrameMoving() const
 {
-	return FPlatformTime::Seconds() - LastMoveTime < FMath::Max(SettleSeconds, 0.0f);
+	// Moving now, or stopped less than SettleSeconds ago (0: only while it moves).
+	return bMovedThisTick || FPlatformTime::Seconds() - LastMoveTime < FMath::Max(SettleSeconds, 0.0f);
 }
 
 FReply URammsCameraOverlayPortal::NativeOnPreviewMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
