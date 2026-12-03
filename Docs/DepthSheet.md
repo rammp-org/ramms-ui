@@ -72,7 +72,7 @@ the level and change its settings under **RAMMS | Depth Sheet**.
 | Fill Behind Objects | on | The background layer behind near objects |
 | Fill Max Object Width | 0.35 | The widest object filled behind, as a fraction of the image width |
 | Filled Brightness | 0.5 | Brightness of the filled-in part. 1 draws it like the rest |
-| Material | (vertex colours) | Use your own material; the mesh has UVs across the depth image |
+| Material | `M_DepthSheet` (unlit, the vertex colours) | Use your own material; the mesh has UVs across the depth image |
 
 ## If nothing appears
 

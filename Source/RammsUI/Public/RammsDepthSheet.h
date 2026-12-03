@@ -160,9 +160,10 @@ public:
 	// -- Look --------------------------------------------------------------------
 
 	/**
-	 * The sheet's material. Empty: the engine's vertex colour material, with the vertices coloured
-	 * by depth (NearColor to FarColor) so the shape reads with no lighting to speak of. The mesh
-	 * also carries UVs (0..1 across the depth image), for a material that samples the camera image.
+	 * The sheet's material. Empty: M_DepthSheet, an unlit two-sided material that shows the vertex
+	 * colours, with the vertices coloured by depth (NearColor to FarColor) so the shape reads with no
+	 * lighting to speak of. The mesh also carries UVs (0..1 across the depth image), for a material
+	 * that samples the camera image.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Depth Sheet")
 	TObjectPtr<UMaterialInterface> Material;
@@ -275,4 +276,8 @@ private:
 
 	TWeakObjectPtr<URammsStreamCameraBridge> DepthBytesBridge;
 	TWeakObjectPtr<UObject>					 CachedProvider;
+
+	/** M_DepthSheet: the look when Material is empty. */
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInterface> DefaultMaterial;
 };
