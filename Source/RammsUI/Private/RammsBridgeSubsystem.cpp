@@ -43,12 +43,14 @@ void URammsBridgeSubsystem::ResetSessionState()
 	LastPanelJson.Empty();
 	bLastPanelWasUpdate = false;
 	LastDetectedObjects = FRammsBridgeDetectedObjects();
+	LastDetectedObjectsJson.Empty();
 
 	// Same stale-replay problem, and for the same reason: it exists so a widget created later
 	// starts in the right state, which makes a session that ended with the feed open leak "open"
 	// into the next run. The UI event sequence is NOT reset here -- a bridge polling across a PIE
 	// restart holds a since_seq, and starting over at 0 would starve it.
 	bCameraFeedOpen = false;
+	bCameraFeedRequestFromUser = false;
 }
 
 void URammsBridgeSubsystem::Deinitialize()
@@ -185,6 +187,7 @@ void URammsBridgeSubsystem::BroadcastPanelJson(const FString& PanelJson)
 
 void URammsBridgeSubsystem::BroadcastDetectedObjectsJson(const FString& DetectedObjectsJson)
 {
+	LastDetectedObjectsJson = DetectedObjectsJson;
 	OnDetectedObjectsJson.Broadcast(DetectedObjectsJson);
 
 	FRammsBridgeDetectedObjects Parsed;
@@ -306,6 +309,14 @@ bool URammsBridgeSubsystem::ParseDetectedObjectsJson(const FString& DetectedObje
 void URammsBridgeSubsystem::SetCameraFeedOpen(bool bOpen)
 {
 	bCameraFeedOpen = bOpen;
+	bCameraFeedRequestFromUser = false;
+	OnCameraFeedRequested.Broadcast(bOpen);
+}
+
+void URammsBridgeSubsystem::SetCameraFeedOpenByUser(bool bOpen)
+{
+	bCameraFeedOpen = bOpen;
+	bCameraFeedRequestFromUser = true;
 	OnCameraFeedRequested.Broadcast(bOpen);
 }
 

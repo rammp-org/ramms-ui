@@ -131,6 +131,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
 	void SetTapOffToDeselect(bool bEnable);
 
+	/** Whether the robot controls the camera overlay (a tap outside it doesn't close it). */
+	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
+	void SetRobotControlsCameraOverlay(bool bEnable);
+
 	/** Every setting back to its default, saved and applied. */
 	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
 	void ResetToDefaults();

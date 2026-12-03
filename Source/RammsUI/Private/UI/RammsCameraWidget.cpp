@@ -768,6 +768,7 @@ void URammsCameraWidget::NativeDestruct()
 	UE_LOG(LogRammsCameraWidget, Log, TEXT("[%s] NativeDestruct: StreamID='%s' Subscriptions=%d"),
 		*GetName(), *StreamID, ProviderSubscriptions.Num());
 
+	CancelImagePress();
 	UnregisterCorner();
 	StopStream();
 
@@ -2176,6 +2177,17 @@ void URammsCameraWidget::SetStreamSet(ERammsCameraStreamSet NewStreamSet)
 {
 	StreamSet = NewStreamSet;
 	ApplyStreamSet();
+	// The new camera's objects from the bridge's last push, rather than none until the next one.
+	if (bReceiveBridgeDetections && StreamSet != ERammsCameraStreamSet::Custom)
+	{
+		if (const URammsBridgeSubsystem* Bridge = GEngine ? GEngine->GetEngineSubsystem<URammsBridgeSubsystem>() : nullptr)
+		{
+			if (!Bridge->GetLastDetectedObjectsJson().IsEmpty())
+			{
+				ApplyBridgeDetections(Bridge->GetLastDetectedObjectsJson());
+			}
+		}
+	}
 }
 
 void URammsCameraWidget::ApplyStreamSet()
@@ -2560,6 +2572,13 @@ FReply URammsCameraWidget::NativeOnMouseButtonDown(const FGeometry& InGeometry, 
 	bool bCanDrag = bEnableDrag
 		&& DisplayMode == ERammsCameraDisplayMode::Windowed;
 
+	// A press on the image (not a marker: a marker's button takes its own): this camera's, a tap if it
+	// lifts close by and soon (NativeOnMouseButtonUp).
+	if (!bCanDrag && InMouseEvent.GetEffectingButton() == EKeys::LeftMouseButton && BeginImagePress(InMouseEvent))
+	{
+		return FReply::Handled().CaptureMouse(TakeWidget());
+	}
+
 	if (bCanDrag && InMouseEvent.IsMouseButtonDown(EKeys::LeftMouseButton))
 	{
 		bIsDragging = true;
@@ -2590,11 +2609,149 @@ FReply URammsCameraWidget::NativeOnMouseButtonUp(const FGeometry& InGeometry, co
 		return FReply::Handled().ReleaseMouseCapture();
 	}
 
+	if (InMouseEvent.GetEffectingButton() == EKeys::LeftMouseButton && EndImagePress(InGeometry, InMouseEvent))
+	{
+		return FReply::Handled().ReleaseMouseCapture();
+	}
+
 	return Super::NativeOnMouseButtonUp(InGeometry, InMouseEvent);
+}
+
+FReply URammsCameraWidget::NativeOnMouseButtonDoubleClick(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
+{
+	// Slate sends the second press of a quick pair here, not to NativeOnMouseButtonDown: two quick taps
+	// on the image are two image taps.
+	if (InMouseEvent.GetEffectingButton() == EKeys::LeftMouseButton && BeginImagePress(InMouseEvent))
+	{
+		return FReply::Handled().CaptureMouse(TakeWidget());
+	}
+	return Super::NativeOnMouseButtonDoubleClick(InGeometry, InMouseEvent);
+}
+
+void URammsCameraWidget::NativeOnMouseCaptureLost(const FCaptureLostEvent& CaptureLostEvent)
+{
+	// Our own release lets go of the pointer after the press has ended; anything else means the
+	// press was taken away, so the next press on the image must not be refused as already active.
+	CancelImagePress();
+	Super::NativeOnMouseCaptureLost(CaptureLostEvent);
+}
+
+void URammsCameraWidget::CancelImagePress()
+{
+	bImagePress = false;
+	ImagePressPointer = INDEX_NONE;
+	ImagePressStream.Reset();
+}
+
+bool URammsCameraWidget::BeginImagePress(const FPointerEvent& PointerEvent)
+{
+	FVector2D Normalized;
+	if (bImagePress || !IsImageTapAt(PointerEvent.GetScreenSpacePosition())
+		|| !BBoxOverlay->ScreenToPaneNormalized(PointerEvent.GetScreenSpacePosition(), BBoxOverlay->MarkerPane, Normalized))
+	{
+		return false;
+	}
+	bImagePress = true;
+	ImagePressNormalized = Normalized;
+	ImagePressStream = StreamID;
+	bImagePressTouch = PointerEvent.IsTouchEvent();
+	ImagePressPointer = static_cast<int32>(PointerEvent.GetPointerIndex());
+	ImagePressStart = PointerEvent.GetScreenSpacePosition();
+	ImagePressTime = FPlatformTime::Seconds();
+	ImagePressTravel = 0.0f;
+	return true;
+}
+
+bool URammsCameraWidget::EndImagePress(const FGeometry& InGeometry, const FPointerEvent& PointerEvent)
+{
+	if (!bImagePress || PointerEvent.IsTouchEvent() != bImagePressTouch || static_cast<int32>(PointerEvent.GetPointerIndex()) != ImagePressPointer)
+	{
+		return false;
+	}
+	const FString PressStream = ImagePressStream;
+	CancelImagePress();
+	ImagePressTravel = FMath::Max(ImagePressTravel, static_cast<float>(FVector2D::Distance(ImagePressStart, PointerEvent.GetScreenSpacePosition())));
+	// A tap, not a drag or a long press: about the 3D view's allowance (in screen pixels, scaled by
+	// the widget's DPI scale).
+	const float Scale = InGeometry.Scale > 0.0f ? InGeometry.Scale : 1.0f;
+	if (ImagePressTravel <= 20.0f * Scale && FPlatformTime::Seconds() - ImagePressTime <= 0.6)
+	{
+		// The point under the finger when it went down, on the stream it went down on: a source switch
+		// (the robot opening the overlay) during the press drops the tap rather than report it on
+		// another camera.
+		if (PressStream == StreamID)
+		{
+			PostImageTap(ImagePressNormalized);
+		}
+	}
+	return true;
+}
+
+FReply URammsCameraWidget::NativeOnTouchStarted(const FGeometry& InGeometry, const FPointerEvent& InTouchEvent)
+{
+	if (BeginImagePress(InTouchEvent))
+	{
+		return FReply::Handled().CaptureMouse(TakeWidget());
+	}
+	return Super::NativeOnTouchStarted(InGeometry, InTouchEvent);
+}
+
+FReply URammsCameraWidget::NativeOnTouchMoved(const FGeometry& InGeometry, const FPointerEvent& InTouchEvent)
+{
+	if (bImagePress && bImagePressTouch && static_cast<int32>(InTouchEvent.GetPointerIndex()) == ImagePressPointer)
+	{
+		ImagePressTravel = FMath::Max(ImagePressTravel, static_cast<float>(FVector2D::Distance(ImagePressStart, InTouchEvent.GetScreenSpacePosition())));
+		return FReply::Handled();
+	}
+	return Super::NativeOnTouchMoved(InGeometry, InTouchEvent);
+}
+
+FReply URammsCameraWidget::NativeOnTouchEnded(const FGeometry& InGeometry, const FPointerEvent& InTouchEvent)
+{
+	if (EndImagePress(InGeometry, InTouchEvent))
+	{
+		return FReply::Handled().ReleaseMouseCapture();
+	}
+	return Super::NativeOnTouchEnded(InGeometry, InTouchEvent);
+}
+
+bool URammsCameraWidget::IsImageTapAt(FVector2D ScreenPosition) const
+{
+	// A camera window that drags takes the press for the drag (NativeOnMouseButtonDown).
+	if (!bPostImageTaps || !BBoxOverlay || StreamID.IsEmpty() || !IsVisible() || (bEnableDrag && DisplayMode == ERammsCameraDisplayMode::Windowed))
+	{
+		return false;
+	}
+	FVector2D Normalized;
+	FVector2D Pixel;
+	FIntPoint Size;
+	return BBoxOverlay->ScreenToPaneNormalized(ScreenPosition, BBoxOverlay->MarkerPane, Normalized)
+		&& Normalized.X >= 0.0 && Normalized.X <= 1.0 && Normalized.Y >= 0.0 && Normalized.Y <= 1.0
+		&& BBoxOverlay->NormalizedToImagePixel(Normalized, Pixel, Size);
+}
+
+void URammsCameraWidget::PostImageTap(FVector2D Normalized)
+{
+	URammsBridgeSubsystem* Bridge = GEngine ? GEngine->GetEngineSubsystem<URammsBridgeSubsystem>() : nullptr;
+	FVector2D			   Pixel;
+	FIntPoint			   Size;
+	if (!Bridge || !BBoxOverlay || !BBoxOverlay->NormalizedToImagePixel(Normalized, Pixel, Size))
+	{
+		return;
+	}
+	// No object: the tap is on the image itself. The robot gets the point, on the frame it streamed.
+	Bridge->PostObjectTappedOnImage(FString(), StreamID, Pixel, Size);
+	++ImageTapsPosted;
+	UE_LOG(LogRammsCameraWidget, Log, TEXT("[%s] Image tap on '%s' at (%.1f, %.1f) of %dx%d"), *GetName(), *StreamID, Pixel.X, Pixel.Y, Size.X, Size.Y);
 }
 
 FReply URammsCameraWidget::NativeOnMouseMove(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
 {
+	// Only the pointer that pressed counts: a touch press ignores the desktop cursor's moves.
+	if (bImagePress && InMouseEvent.IsTouchEvent() == bImagePressTouch && static_cast<int32>(InMouseEvent.GetPointerIndex()) == ImagePressPointer)
+	{
+		ImagePressTravel = FMath::Max(ImagePressTravel, static_cast<float>(FVector2D::Distance(ImagePressStart, InMouseEvent.GetScreenSpacePosition())));
+	}
 	if (bIsDragging)
 	{
 		FVector2D CurrentMousePos = InMouseEvent.GetScreenSpacePosition();

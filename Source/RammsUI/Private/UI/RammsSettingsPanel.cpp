@@ -431,6 +431,20 @@ void URammsSettingsPanel::BuildContent(UVerticalBox* Sections)
 			LOCTEXT("TapOffDesc", "Tapping the 3D view or a camera image, away from any object or button, deselects the selected object."), TapOffControl, false);
 	}
 
+	// ── Camera overlay
+	{
+		UVerticalBox* Section = AddSection(Sections, LOCTEXT("OverlaySection", "Camera overlay"));
+		RobotOverlayControl = WidgetTree->ConstructWidget<URammsSettingsSwitch>(URammsSettingsSwitch::StaticClass());
+		RobotOverlayControl->OnChanged.AddWeakLambda(this, [this](bool bOn) {
+			if (URammsSettingsSubsystem* Settings = URammsSettingsSubsystem::Get(this))
+			{
+				Settings->SetRobotControlsCameraOverlay(bOn);
+			}
+		});
+		AddRow(Section, LOCTEXT("RobotOverlayTitle", "Robot controls the camera overlay"),
+			LOCTEXT("RobotOverlayDesc", "A tap outside the camera overlay doesn't close it: only the robot or the camera button at the top does."), RobotOverlayControl, false);
+	}
+
 	// ── Zoom: for anyone who cannot pinch
 	{
 		UVerticalBox* Section = AddSection(Sections, LOCTEXT("ZoomSection", "Zoom"));
@@ -929,6 +943,10 @@ void URammsSettingsPanel::SyncFromSettings(bool bInstant)
 	if (TapOffControl)
 	{
 		TapOffControl->SetIsOn(Settings->bTapOffToDeselect, bInstant);
+	}
+	if (RobotOverlayControl)
+	{
+		RobotOverlayControl->SetIsOn(Settings->bRobotControlsCameraOverlay, bInstant);
 	}
 }
 

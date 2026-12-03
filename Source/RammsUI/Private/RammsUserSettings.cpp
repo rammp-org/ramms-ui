@@ -39,6 +39,7 @@ void URammsUserSettings::ResetToDefaults()
 	bShowZoomButton = true;
 	bDoubleTapDragZoom = true;
 	bTapOffToDeselect = true;
+	bRobotControlsCameraOverlay = false;
 }
 
 const TArray<float>& URammsUserSettings::GetHoldSteps()
