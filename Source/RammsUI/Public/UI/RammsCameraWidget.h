@@ -562,6 +562,30 @@ protected:
 	};
 	TArray<FProviderSubscription> ProviderSubscriptions;
 
+	/**
+	 * The streams this widget switched on (registered but inactive when it started them): the only ones
+	 * it switches off again. A stream that was already active -- the stream bridge's, active from its
+	 * first frame -- is shared: its projector in the 3D view goes with it, so a camera that stops
+	 * showing it must not stop it for everyone.
+	 */
+	TSet<FString> StreamsActivatedHere;
+
+	/** Start StreamToStart on every provider; true if one has it. Remembers it if it was inactive. */
+	bool ActivateStream(const FString& StreamToStart);
+
+	/** Stop StreamToStop, if this widget switched it on (see StreamsActivatedHere). */
+	void ReleaseStream(const FString& StreamToStop);
+
+	/** The latest frame a provider holds for this stream (nullptr if none yet), and its timestamp. */
+	UTexture* FindLatestFrame(const FString& FrameStreamID, int64& OutTimestamp) const;
+
+	/**
+	 * Show the latest frames the providers hold for StreamID and DataStreamID now, rather than the
+	 * previous stream's frame (or nothing) until the next one arrives: a stream the robot sent while
+	 * this camera showed another, or before it was created, and then stopped sending.
+	 */
+	void ShowLatestFrames();
+
 	/** Cached depth format from the data stream provider (auto-detected on first frame) */
 	ERammsDepthFormat CachedDataDepthFormat = ERammsDepthFormat::Unknown;
 

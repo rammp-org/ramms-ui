@@ -2510,17 +2510,7 @@ void URammsCameraWidget::StartStream()
 			ProviderSubscriptions.Add(Sub);
 		}
 
-		bool bStarted = false;
-		for (auto& Sub : ProviderSubscriptions)
-		{
-			if (Sub.Object.IsValid() && Sub.Interface)
-			{
-				if (Sub.Interface->StartStream(StreamID))
-				{
-					bStarted = true;
-				}
-			}
-		}
+		const bool bStarted = ActivateStream(StreamID);
 		UE_LOG(LogRammsCameraWidget, Log, TEXT("[%s] StartStream('%s') %s — %d subscriptions"), *GetName(), *StreamID,
 			bStarted ? TEXT("succeeded") : TEXT("not yet registered (will receive when available)"),
 			ProviderSubscriptions.Num());
@@ -2529,31 +2519,115 @@ void URammsCameraWidget::StartStream()
 	// Start data stream if configured
 	if (!DataStreamID.IsEmpty())
 	{
-		for (auto& Sub : ProviderSubscriptions)
-		{
-			if (Sub.Object.IsValid() && Sub.Interface)
-			{
-				Sub.Interface->StartStream(DataStreamID);
-			}
-		}
+		ActivateStream(DataStreamID);
 	}
+
+	ShowLatestFrames();
 }
 
 void URammsCameraWidget::StopStream()
 {
-	// Stop streams on all providers (but keep delegate subscriptions alive)
-	for (auto& Sub : ProviderSubscriptions)
+	// Stop only what this widget switched on (but keep delegate subscriptions alive)
+	ReleaseStream(StreamID);
+	ReleaseStream(DataStreamID);
+}
+
+bool URammsCameraWidget::ActivateStream(const FString& StreamToStart)
+{
+	if (StreamToStart.IsEmpty())
+	{
+		return false;
+	}
+	bool bWasActive = false;
+	for (const FProviderSubscription& Sub : ProviderSubscriptions)
+	{
+		if (Sub.Object.IsValid() && Sub.Interface && Sub.Interface->IsStreamActive(StreamToStart))
+		{
+			bWasActive = true;
+		}
+	}
+	bool bStarted = false;
+	for (FProviderSubscription& Sub : ProviderSubscriptions)
+	{
+		if (Sub.Object.IsValid() && Sub.Interface && Sub.Interface->StartStream(StreamToStart))
+		{
+			bStarted = true;
+		}
+	}
+	if (bStarted && !bWasActive)
+	{
+		StreamsActivatedHere.Add(StreamToStart);
+	}
+	return bStarted;
+}
+
+void URammsCameraWidget::ReleaseStream(const FString& StreamToStop)
+{
+	if (StreamToStop.IsEmpty() || StreamsActivatedHere.Remove(StreamToStop) == 0)
+	{
+		return;
+	}
+	for (FProviderSubscription& Sub : ProviderSubscriptions)
 	{
 		if (Sub.Object.IsValid() && Sub.Interface)
 		{
-			if (!StreamID.IsEmpty())
+			Sub.Interface->StopStream(StreamToStop);
+		}
+	}
+}
+
+UTexture* URammsCameraWidget::FindLatestFrame(const FString& FrameStreamID, int64& OutTimestamp) const
+{
+	OutTimestamp = 0;
+	UTexture* Latest = nullptr;
+	if (FrameStreamID.IsEmpty())
+	{
+		return nullptr;
+	}
+	for (const FProviderSubscription& Sub : ProviderSubscriptions)
+	{
+		if (!Sub.Object.IsValid() || !Sub.Interface)
+		{
+			continue;
+		}
+		UTexture*	Texture = Sub.Interface->GetStreamTexture(FrameStreamID);
+		const int64 Timestamp = Sub.Interface->GetLastFrameTimestamp(FrameStreamID);
+		if (Texture && (!Latest || Timestamp > OutTimestamp))
+		{
+			Latest = Texture;
+			OutTimestamp = Timestamp;
+		}
+	}
+	return Latest;
+}
+
+void URammsCameraWidget::ShowLatestFrames()
+{
+	if (!StreamID.IsEmpty() && (CurrentTextureStreamID != StreamID || !CurrentTexture))
+	{
+		int64 Timestamp = 0;
+		if (UTexture* Latest = FindLatestFrame(StreamID, Timestamp))
+		{
+			OnCameraFrameReady(StreamID, Latest, Timestamp);
+		}
+		else if (CurrentTexture)
+		{
+			// Nothing from this camera yet: a blank, not the last camera's picture under this one's name
+			CurrentTexture = nullptr;
+			CurrentTextureStreamID = StreamID;
+			if (CameraImage && ViewMode != ERammsCameraViewMode::Data)
 			{
-				Sub.Interface->StopStream(StreamID);
+				CameraImage->SetBrushFromTexture(nullptr);
+				CameraImage->SetColorAndOpacity(FLinearColor(0.05f, 0.05f, 0.05f, 1.0f));
 			}
-			if (!DataStreamID.IsEmpty())
-			{
-				Sub.Interface->StopStream(DataStreamID);
-			}
+		}
+	}
+	if (!DataStreamID.IsEmpty() && !CurrentDataTexture)
+	{
+		int64 Timestamp = 0;
+		if (UTexture* Latest = FindLatestFrame(DataStreamID, Timestamp))
+		{
+			OnCameraFrameReady(DataStreamID, Latest, Timestamp);
 		}
 	}
 }
@@ -2958,17 +3032,8 @@ void URammsCameraWidget::SetDataStreamID(const FString& NewDataStreamID)
 	if (DataStreamID == NewDataStreamID)
 		return;
 
-	// Stop existing data stream on all providers
-	if (!DataStreamID.IsEmpty())
-	{
-		for (auto& Sub : ProviderSubscriptions)
-		{
-			if (Sub.Object.IsValid() && Sub.Interface)
-			{
-				Sub.Interface->StopStream(DataStreamID);
-			}
-		}
-	}
+	// Stop the existing data stream, if this widget switched it on
+	ReleaseStream(DataStreamID);
 
 	DataStreamID = NewDataStreamID;
 	CurrentDataTexture = nullptr;
@@ -2976,16 +3041,11 @@ void URammsCameraWidget::SetDataStreamID(const FString& NewDataStreamID)
 	CachedStreamMaterialParams.Empty();
 	bOverlayDiagLogged = false;
 
-	// Start new data stream
+	// Start the new data stream, and show its latest frame now
 	if (!DataStreamID.IsEmpty())
 	{
-		for (auto& Sub : ProviderSubscriptions)
-		{
-			if (Sub.Object.IsValid() && Sub.Interface)
-			{
-				Sub.Interface->StartStream(DataStreamID);
-			}
-		}
+		ActivateStream(DataStreamID);
+		ShowLatestFrames();
 	}
 }
 
