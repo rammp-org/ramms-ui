@@ -381,6 +381,10 @@ protected:
 	/** An image press in progress (bPostImageTaps): where and when it started. */
 	bool	  bImagePress = false;
 	FVector2D ImagePressStart = FVector2D::ZeroVector;
+	/** Where on the image (0..1) the press started, and on which stream: the tap reports that point,
+	 *  measured when the finger went down, and is dropped if the stream changes before it lifts. */
+	FVector2D ImagePressNormalized = FVector2D::ZeroVector;
+	FString	  ImagePressStream;
 	double	  ImagePressTime = 0.0;
 	float	  ImagePressTravel = 0.0f;
 	int32	  ImageTapsPosted = 0;
@@ -394,8 +398,11 @@ protected:
 	/** End this pointer's image press, sending the tap if it was one; true if it was this camera's press. */
 	bool EndImagePress(const FGeometry& InGeometry, const FPointerEvent& PointerEvent);
 
-	/** Send the image tap for a press that started here (see bPostImageTaps). */
-	void PostImageTap(FVector2D ScreenPosition);
+	/** Forget an image press without sending a tap (capture lost, destructed). */
+	void CancelImagePress();
+
+	/** Send the image tap for a press that started here (see bPostImageTaps), at its point on the image. */
+	void PostImageTap(FVector2D Normalized);
 
 	/** Drag start position (screen space) */
 	FVector2D DragStartMousePos;
@@ -825,7 +832,7 @@ public:
 	void SetStreamSet(ERammsCameraStreamSet NewStreamSet);
 
 	/** Whether a press at this screen position would be an image tap (bPostImageTaps): on the frame
-	 *  itself, not its letterbox, with a frame to measure it by. */
+	 *  itself, not its letterbox, with a frame to measure it by, and not a camera window that drags. */
 	UFUNCTION(BlueprintPure, Category = "Camera|Detection")
 	bool IsImageTapAt(FVector2D ScreenPosition) const;
 
@@ -858,6 +865,10 @@ protected:
 	// Mouse/Touch interaction overrides
 	virtual FReply NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
 	virtual FReply NativeOnMouseButtonUp(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
+	// The second click of a quick pair comes as a double-click: an image press too
+	virtual FReply NativeOnMouseButtonDoubleClick(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
+	// Another widget took the pointer: the image press ends without a tap
+	virtual void NativeOnMouseCaptureLost(const FCaptureLostEvent& CaptureLostEvent) override;
 	virtual FReply NativeOnMouseMove(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
 	// A finger on the image: an image tap too (bPostImageTaps)
 	virtual FReply NativeOnTouchStarted(const FGeometry& InGeometry, const FPointerEvent& InTouchEvent) override;

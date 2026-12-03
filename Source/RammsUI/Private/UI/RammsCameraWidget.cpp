@@ -768,6 +768,7 @@ void URammsCameraWidget::NativeDestruct()
 	UE_LOG(LogRammsCameraWidget, Log, TEXT("[%s] NativeDestruct: StreamID='%s' Subscriptions=%d"),
 		*GetName(), *StreamID, ProviderSubscriptions.Num());
 
+	CancelImagePress();
 	UnregisterCorner();
 	StopStream();
 
@@ -2616,13 +2617,43 @@ FReply URammsCameraWidget::NativeOnMouseButtonUp(const FGeometry& InGeometry, co
 	return Super::NativeOnMouseButtonUp(InGeometry, InMouseEvent);
 }
 
+FReply URammsCameraWidget::NativeOnMouseButtonDoubleClick(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
+{
+	// Slate sends the second press of a quick pair here, not to NativeOnMouseButtonDown: two quick taps
+	// on the image are two image taps.
+	if (InMouseEvent.GetEffectingButton() == EKeys::LeftMouseButton && BeginImagePress(InMouseEvent))
+	{
+		return FReply::Handled().CaptureMouse(TakeWidget());
+	}
+	return Super::NativeOnMouseButtonDoubleClick(InGeometry, InMouseEvent);
+}
+
+void URammsCameraWidget::NativeOnMouseCaptureLost(const FCaptureLostEvent& CaptureLostEvent)
+{
+	// Our own release lets go of the pointer after the press has ended; anything else means the
+	// press was taken away, so the next press on the image must not be refused as already active.
+	CancelImagePress();
+	Super::NativeOnMouseCaptureLost(CaptureLostEvent);
+}
+
+void URammsCameraWidget::CancelImagePress()
+{
+	bImagePress = false;
+	ImagePressPointer = INDEX_NONE;
+	ImagePressStream.Reset();
+}
+
 bool URammsCameraWidget::BeginImagePress(const FPointerEvent& PointerEvent)
 {
-	if (bImagePress || !IsImageTapAt(PointerEvent.GetScreenSpacePosition()))
+	FVector2D Normalized;
+	if (bImagePress || !IsImageTapAt(PointerEvent.GetScreenSpacePosition())
+		|| !BBoxOverlay->ScreenToPaneNormalized(PointerEvent.GetScreenSpacePosition(), BBoxOverlay->MarkerPane, Normalized))
 	{
 		return false;
 	}
 	bImagePress = true;
+	ImagePressNormalized = Normalized;
+	ImagePressStream = StreamID;
 	bImagePressTouch = PointerEvent.IsTouchEvent();
 	ImagePressPointer = static_cast<int32>(PointerEvent.GetPointerIndex());
 	ImagePressStart = PointerEvent.GetScreenSpacePosition();
@@ -2637,15 +2668,21 @@ bool URammsCameraWidget::EndImagePress(const FGeometry& InGeometry, const FPoint
 	{
 		return false;
 	}
-	bImagePress = false;
-	ImagePressPointer = INDEX_NONE;
+	const FString PressStream = ImagePressStream;
+	CancelImagePress();
 	ImagePressTravel = FMath::Max(ImagePressTravel, static_cast<float>(FVector2D::Distance(ImagePressStart, PointerEvent.GetScreenSpacePosition())));
 	// A tap, not a drag or a long press: about the 3D view's allowance (in screen pixels, scaled by
 	// the widget's DPI scale).
 	const float Scale = InGeometry.Scale > 0.0f ? InGeometry.Scale : 1.0f;
 	if (ImagePressTravel <= 20.0f * Scale && FPlatformTime::Seconds() - ImagePressTime <= 0.6)
 	{
-		PostImageTap(ImagePressStart);
+		// The point under the finger when it went down, on the stream it went down on: a source switch
+		// (the robot opening the overlay) during the press drops the tap rather than report it on
+		// another camera.
+		if (PressStream == StreamID)
+		{
+			PostImageTap(ImagePressNormalized);
+		}
 	}
 	return true;
 }
@@ -2680,7 +2717,8 @@ FReply URammsCameraWidget::NativeOnTouchEnded(const FGeometry& InGeometry, const
 
 bool URammsCameraWidget::IsImageTapAt(FVector2D ScreenPosition) const
 {
-	if (!bPostImageTaps || !BBoxOverlay || StreamID.IsEmpty() || !IsVisible())
+	// A camera window that drags takes the press for the drag (NativeOnMouseButtonDown).
+	if (!bPostImageTaps || !BBoxOverlay || StreamID.IsEmpty() || !IsVisible() || (bEnableDrag && DisplayMode == ERammsCameraDisplayMode::Windowed))
 	{
 		return false;
 	}
@@ -2692,14 +2730,12 @@ bool URammsCameraWidget::IsImageTapAt(FVector2D ScreenPosition) const
 		&& BBoxOverlay->NormalizedToImagePixel(Normalized, Pixel, Size);
 }
 
-void URammsCameraWidget::PostImageTap(FVector2D ScreenPosition)
+void URammsCameraWidget::PostImageTap(FVector2D Normalized)
 {
 	URammsBridgeSubsystem* Bridge = GEngine ? GEngine->GetEngineSubsystem<URammsBridgeSubsystem>() : nullptr;
-	FVector2D			   Normalized;
 	FVector2D			   Pixel;
 	FIntPoint			   Size;
-	if (!Bridge || !BBoxOverlay || !BBoxOverlay->ScreenToPaneNormalized(ScreenPosition, BBoxOverlay->MarkerPane, Normalized)
-		|| !BBoxOverlay->NormalizedToImagePixel(Normalized, Pixel, Size))
+	if (!Bridge || !BBoxOverlay || !BBoxOverlay->NormalizedToImagePixel(Normalized, Pixel, Size))
 	{
 		return;
 	}
