@@ -5,6 +5,7 @@
 #include "Blueprint/WidgetTree.h"
 #include "Components/PanelWidget.h"
 #include "Components/SizeBox.h"
+#include "HAL/PlatformTime.h"
 #include "UI/RammsCameraWidget.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogRammsCameraOverlayPortal, Log, All);
@@ -27,6 +28,60 @@ void URammsCameraOverlayPortal::NativeTick(const FGeometry& MyGeometry, float In
 	// Only while it is on screen (a hidden widget isn't ticked); a new frame shape or setting takes a
 	// frame to show.
 	UpdateFrame();
+	WatchFrameMoves();
+}
+
+void URammsCameraOverlayPortal::WatchFrameMoves()
+{
+	const USizeBox* Box = Frame.Get();
+	if (!Box)
+	{
+		return;
+	}
+	// Where the frame is drawn, in desktop pixels: its layout and any render transform (the open
+	// animation) both count.
+	const FGeometry& Geometry = Box->GetCachedGeometry();
+	const FVector2D	 Position = Geometry.GetAbsolutePosition();
+	const FVector2D	 Size = Geometry.GetAbsoluteSize();
+	const bool		 bMoved = LastFrameSize.X > 0.0 && Size.X > 0.0
+		&& (!Position.Equals(LastFramePosition, 0.5) || !Size.Equals(LastFrameSize, 0.5));
+	LastFramePosition = Position;
+	LastFrameSize = Size;
+	if (bMoved)
+	{
+		LastMoveTime = FPlatformTime::Seconds();
+		if (!bWasMoving)
+		{
+			bWasMoving = true;
+			// A press on the image already under way was aimed at where the image was.
+			if (URammsCameraWidget* Found = Camera.Get())
+			{
+				Found->CancelImagePress();
+			}
+		}
+	}
+	else if (bWasMoving && !IsFrameMoving())
+	{
+		bWasMoving = false;
+	}
+}
+
+bool URammsCameraOverlayPortal::IsFrameMoving() const
+{
+	return FPlatformTime::Seconds() - LastMoveTime < FMath::Max(SettleSeconds, 0.0f);
+}
+
+FReply URammsCameraOverlayPortal::NativeOnPreviewMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
+{
+	// The preview comes before the image, a marker or the selector get the press (touch too): handled
+	// here, none of them sees it, and it doesn't bubble on to the tap outside.
+	if (bIgnorePressesWhileMoving && IsFrameMoving())
+	{
+		++PressesIgnored;
+		UE_LOG(LogRammsCameraOverlayPortal, Log, TEXT("[%s] Press dropped: the overlay is moving"), *GetName());
+		return FReply::Handled();
+	}
+	return Super::NativeOnPreviewMouseButtonDown(InGeometry, InMouseEvent);
 }
 
 void URammsCameraOverlayPortal::FindFrame()

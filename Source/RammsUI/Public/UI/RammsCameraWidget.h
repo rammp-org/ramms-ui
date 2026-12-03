@@ -398,9 +398,6 @@ protected:
 	/** End this pointer's image press, sending the tap if it was one; true if it was this camera's press. */
 	bool EndImagePress(const FGeometry& InGeometry, const FPointerEvent& PointerEvent);
 
-	/** Forget an image press without sending a tap (capture lost, destructed). */
-	void CancelImagePress();
-
 	/** Send the image tap for a press that started here (see bPostImageTaps), at its point on the image. */
 	void PostImageTap(FVector2D Normalized);
 
@@ -835,6 +832,11 @@ public:
 	 *  itself, not its letterbox, with a frame to measure it by, and not a camera window that drags. */
 	UFUNCTION(BlueprintPure, Category = "Camera|Detection")
 	bool IsImageTapAt(FVector2D ScreenPosition) const;
+
+	/** Forget an image press in progress without sending a tap (capture lost, destructed, or the
+	 *  image moved under the finger: see URammsCameraOverlayPortal). */
+	UFUNCTION(BlueprintCallable, Category = "Camera|Detection")
+	void CancelImagePress();
 
 	/** How many image taps this camera has sent (for tests). */
 	UFUNCTION(BlueprintPure, Category = "Camera|Detection")

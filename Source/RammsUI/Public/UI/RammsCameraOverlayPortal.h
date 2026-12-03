@@ -13,6 +13,12 @@
 // tree); the image's shape is the camera's current frame (URammsCameraWidget::GetImageSize). Until a
 // frame arrives, the frame keeps its designed size. It follows a change of source (the scene camera's
 // image may have another shape) as the frames come.
+//
+// The frame also moves and resizes when the room around it changes: the engine panel sliding in below
+// it (URammsRevealBox), the open animation, a switch between Fill and Fit. While it does, and for
+// SettleSeconds after, a press on the overlay (its image, markers, selector) is dropped, so a tap
+// aimed at something that then moved isn't sent; it doesn't fall through to the tap outside either. A
+// press on the image already under way when it starts moving is cancelled.
 
 #pragma once
 
@@ -45,15 +51,38 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Camera Overlay")
 	URammsCameraWidget* GetCameraWidget() const { return Camera.Get(); }
 
+	/** Drop presses on the overlay while its frame is moving or resizing (and SettleSeconds after). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Camera Overlay")
+	bool bIgnorePressesWhileMoving = true;
+
+	/** How long after the frame stops moving presses are still dropped, in seconds. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Camera Overlay", meta = (ClampMin = "0"))
+	float SettleSeconds = 0.15f;
+
+	/** Whether the frame is moving or resizing now (or stopped less than SettleSeconds ago). */
+	UFUNCTION(BlueprintPure, Category = "Camera Overlay")
+	bool IsFrameMoving() const;
+
+	/** How many presses were dropped because the frame was moving (for tests). */
+	UFUNCTION(BlueprintPure, Category = "Camera Overlay")
+	int32 GetPressesIgnored() const { return PressesIgnored; }
+
 protected:
 	virtual void NativeOnInitialized() override;
 	virtual void NativeConstruct() override;
 	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
+	virtual FReply NativeOnPreviewMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
 
 private:
 	void FindFrame();
+	void WatchFrameMoves();
 
 	TWeakObjectPtr<URammsCameraWidget> Camera;
 	TWeakObjectPtr<USizeBox>		   Frame;
 	FVector2D						   DesignedSize = FVector2D::ZeroVector;
+	FVector2D						   LastFramePosition = FVector2D::ZeroVector;
+	FVector2D						   LastFrameSize = FVector2D::ZeroVector;
+	double							   LastMoveTime = -1.0e9;
+	bool							   bWasMoving = false;
+	int32							   PressesIgnored = 0;
 };
