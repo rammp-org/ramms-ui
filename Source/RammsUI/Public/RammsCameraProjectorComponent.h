@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "Components/SceneComponent.h"
 #include "Interfaces/IRammsCameraProvider.h"
+#include "RammsPointCloudTypes.h"
 #include "RammsCameraProjectorComponent.generated.h"
 
 class UDecalComponent;
@@ -14,7 +15,8 @@ class UTextureRenderTarget2D;
 
 /**
  * Projects a single camera feed onto scene surfaces using a deferred decal
- * and/or a 3D Projective Grid Mesh (PGM).
+ * and/or a 3D Projective Grid Mesh (PGM). The PGM can instead be drawn as a
+ * point cloud (DepthRenderStyle).
  *
  * Place this component at the camera's world pose (extrinsic).
  *
@@ -159,6 +161,19 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PGM", meta = (EditCondition = "bEnablePGM && bPGMRenderCustomDepth", ClampMin = "0", ClampMax = "255", UIMin = "0", UIMax = "255"))
 	int32 PGMCustomStencilValue = 1;
 
+	/** Whether the depth view (PGM) is a mesh or a point cloud. A point cloud always takes the
+	 *  GPU path, whatever bGPUAccelerated says. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PGM", meta = (EditCondition = "bEnablePGM"))
+	ERammsDepthRenderStyle DepthRenderStyle = ERammsDepthRenderStyle::Mesh;
+
+	/** Material for the point cloud: must include RammsPointCloud.ush (M_PointCloud does). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PGM|Point Cloud", meta = (EditCondition = "bEnablePGM"))
+	TObjectPtr<UMaterialInterface> PointCloudMaterial;
+
+	/** How the point cloud looks. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PGM|Point Cloud", meta = (EditCondition = "bEnablePGM"))
+	FRammsPointCloudStyle PointCloud;
+
 	/** The ID of the corresponding depth stream */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PGM")
 	FString DepthStreamID;
@@ -202,6 +217,14 @@ public:
 	/** Enable or disable the PGM mesh at runtime */
 	UFUNCTION(BlueprintCallable, Category = "PGM")
 	void SetPGMEnabled(bool bEnabled);
+
+	/** Draw the depth view as a mesh or as a point cloud (at runtime). */
+	UFUNCTION(BlueprintCallable, Category = "PGM")
+	void SetDepthRenderStyle(ERammsDepthRenderStyle Style);
+
+	/** Change how the point cloud looks (at runtime). */
+	UFUNCTION(BlueprintCallable, Category = "PGM")
+	void SetPointCloudStyle(const FRammsPointCloudStyle& Style);
 
 	/** Set whether the PGM mesh renders to custom depth/stencil, and the stencil value (at runtime) */
 	UFUNCTION(BlueprintCallable, Category = "PGM")
@@ -251,6 +274,10 @@ private:
 
 	// GPU PGM path
 	void BuildPGMGrid(int32 GridW, int32 GridH);
+	/** The point-cloud mesh: four vertices per point (UV0 the depth pixel's centre, UV1 the quad corner). */
+	void BuildPointGrid(int32 GridW, int32 GridH, int32 Stride, int32 DepthW, int32 DepthH);
+	bool IsPointCloud() const { return DepthRenderStyle == ERammsDepthRenderStyle::Points; }
+	UMaterialInterface* GetDepthViewMaterial() const { return IsPointCloud() ? PointCloudMaterial.Get() : PGMMaterial.Get(); }
 	void UpdatePGM_GPU();
 	void UpdatePGMMaterialParams();
 
@@ -273,6 +300,7 @@ private:
 	int32 LastGridDecimation = 0;
 	int32 LastGridDepthW = 0;
 	int32 LastGridDepthH = 0;
+	ERammsDepthRenderStyle LastGridStyle = ERammsDepthRenderStyle::Mesh;
 
 	// CPU-side raw frame data for PGM (legacy CPU path only)
 	TArray<uint8> ColorRawData;

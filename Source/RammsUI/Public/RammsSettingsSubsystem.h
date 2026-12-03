@@ -100,6 +100,20 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
 	void SetPGMMaxDepth(float CM);
 
+	/** The point cloud's point width, in cm. */
+	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
+	void SetPointSize(float CM);
+
+	/** Which depth pixels get a point: 1 every one, 2 every second in each direction, ... (1-4). */
+	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
+	void SetPointDecimation(int32 Decimation);
+
+	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
+	void SetPointColorMode(ERammsPointColorMode Mode);
+
+	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
+	void SetRoundPoints(bool bRound);
+
 	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
 	void SetShowZoomButton(bool bShow);
 
@@ -164,6 +178,15 @@ private:
 
 	/** Send the 3D depth limits the operator set; after a reset, the scene's own ones back. */
 	void ApplyPGM();
+
+	/** Put the operator's point size, density, colour and shape on every projection manager. */
+	void ApplyPointCloud();
+
+	/** Set every projection manager in the world to draw its depth view as a mesh or as points. */
+	void SetDepthRenderStyle(ERammsDepthRenderStyle Style);
+
+	/** Whether the scene's projection manager draws its depth view as points. */
+	bool IsDrawingPoints() const;
 
 	/** Put the zoom button on the viewport, or take it off, as the setting says. */
 	void ApplyZoom();

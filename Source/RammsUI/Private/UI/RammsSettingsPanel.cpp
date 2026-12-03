@@ -285,7 +285,8 @@ void URammsSettingsPanel::BuildContent(UVerticalBox* Sections)
 		UVerticalBox* Section = AddSection(Sections, LOCTEXT("ProjectionSection", "Camera projection"));
 		UVerticalBox* Control = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 		ProjectionControl = WidgetTree->ConstructWidget<URammsSettingsSegmented>(URammsSettingsSegmented::StaticClass());
-		ProjectionControl->SetOptions({ LOCTEXT("Proj3D", "3D depth"), LOCTEXT("ProjEllipsoid", "Ellipsoid"), LOCTEXT("ProjPlane", "Plane") });
+		// In ERammsProjectionMethod's order: an option's index is its method.
+		ProjectionControl->SetOptions({ LOCTEXT("Proj3D", "3D depth"), LOCTEXT("ProjEllipsoid", "Ellipsoid"), LOCTEXT("ProjPlane", "Plane"), LOCTEXT("ProjPoints", "Point cloud") });
 		ProjectionControl->OnSelectionChanged.AddWeakLambda(this, [this](int32 Index) {
 			if (URammsSettingsSubsystem* Settings = URammsSettingsSubsystem::Get(this))
 			{
@@ -302,17 +303,58 @@ void URammsSettingsPanel::BuildContent(UVerticalBox* Sections)
 		AddRow(Section, LOCTEXT("ProjectionTitle", "Projection method"),
 			LOCTEXT("ProjectionDesc", "How the camera images are drawn into the 3D scene."), Control, true);
 
-		// The 3D depth mesh's limits: only for "3D depth" (UpdatePGMRows).
+		// The 3D depth mesh's limits: the edge limit only for "3D depth", the depth range for it and
+		// "Point cloud" (UpdatePGMRows).
 		PGMStretchControl = MakePGMSlider(URammsUserSettings::GetPGMStretchSteps(), [](URammsSettingsSubsystem* Settings, float CM) { Settings->SetPGMMaxEdgeStretch(CM); });
-		PGMRows.Append(AddRow(Section, LOCTEXT("PGMStretchTitle", "3D edge limit"),
+		MeshOnlyRows.Append(AddRow(Section, LOCTEXT("PGMStretchTitle", "3D edge limit"),
 			LOCTEXT("PGMStretchDesc", "Drops 3D surfaces stretched across a jump in depth, such as an object's edge against what is behind it. Lower drops more of them and leaves more gaps. Applies when you let go."),
 			PGMStretchControl, true));
+		PGMRows.Append(MeshOnlyRows);
 		PGMMinDepthControl = MakePGMSlider(URammsUserSettings::GetPGMMinDepthSteps(), [](URammsSettingsSubsystem* Settings, float CM) { Settings->SetPGMMinDepth(CM); });
 		PGMRows.Append(AddRow(Section, LOCTEXT("PGMMinTitle", "3D nearest depth"),
 			LOCTEXT("PGMMinDesc", "The depth camera's view nearer than this is left out."), PGMMinDepthControl, true));
 		PGMMaxDepthControl = MakePGMSlider(URammsUserSettings::GetPGMMaxDepthSteps(), [](URammsSettingsSubsystem* Settings, float CM) { Settings->SetPGMMaxDepth(CM); });
 		PGMRows.Append(AddRow(Section, LOCTEXT("PGMMaxTitle", "3D farthest depth"),
 			LOCTEXT("PGMMaxDesc", "The depth camera's view farther than this is left out."), PGMMaxDepthControl, true));
+
+		// The point cloud's look: only for "Point cloud".
+		PointSizeControl = MakePGMSlider(URammsUserSettings::GetPointSizeSteps(), [](URammsSettingsSubsystem* Settings, float CM) { Settings->SetPointSize(CM); });
+		PointRows.Append(AddRow(Section, LOCTEXT("PointSizeTitle", "Point size"),
+			LOCTEXT("PointSizeDesc", "How wide each point is. Far points are never drawn smaller than a couple of pixels."), PointSizeControl, true));
+
+		PointDensityControl = WidgetTree->ConstructWidget<URammsSettingsSegmented>(URammsSettingsSegmented::StaticClass());
+		// Index + 1 is the decimation: every pixel, every 2nd, 3rd or 4th in each direction.
+		PointDensityControl->SetOptions({ LOCTEXT("DensityFull", "Full"), LOCTEXT("DensityHigh", "High"), LOCTEXT("DensityMedium", "Medium"), LOCTEXT("DensityLow", "Low") });
+		PointDensityControl->OnSelectionChanged.AddWeakLambda(this, [this](int32 Index) {
+			if (URammsSettingsSubsystem* Settings = URammsSettingsSubsystem::Get(this))
+			{
+				Settings->SetPointDecimation(Index + 1);
+			}
+		});
+		PointRows.Append(AddRow(Section, LOCTEXT("PointDensityTitle", "Point density"),
+			LOCTEXT("PointDensityDesc", "How many of the depth camera's pixels get a point. Full shows the most detail and is the most work for the device."), PointDensityControl, true));
+
+		PointColorControl = WidgetTree->ConstructWidget<URammsSettingsSegmented>(URammsSettingsSegmented::StaticClass());
+		// In ERammsPointColorMode's order.
+		PointColorControl->SetOptions({ LOCTEXT("ColourCamera", "Camera"), LOCTEXT("ColourDistance", "Distance"), LOCTEXT("ColourHeight", "Height"), LOCTEXT("ColourSolid", "Solid") });
+		PointColorControl->OnSelectionChanged.AddWeakLambda(this, [this](int32 Index) {
+			if (URammsSettingsSubsystem* Settings = URammsSettingsSubsystem::Get(this))
+			{
+				Settings->SetPointColorMode(static_cast<ERammsPointColorMode>(Index));
+			}
+		});
+		PointRows.Append(AddRow(Section, LOCTEXT("PointColourTitle", "Point colour"),
+			LOCTEXT("PointColourDesc", "Camera: the camera image. Distance: blue near the robot to red far away. Height: blue low to red high. Solid: one colour."), PointColorControl, true));
+
+		RoundPointsControl = WidgetTree->ConstructWidget<URammsSettingsSwitch>(URammsSettingsSwitch::StaticClass());
+		RoundPointsControl->OnChanged.AddWeakLambda(this, [this](bool bOn) {
+			if (URammsSettingsSubsystem* Settings = URammsSettingsSubsystem::Get(this))
+			{
+				Settings->SetRoundPoints(bOn);
+			}
+		});
+		PointRows.Append(AddRow(Section, LOCTEXT("RoundPointsTitle", "Round points"),
+			LOCTEXT("RoundPointsDesc", "Off draws square points, which cover a little more and look blockier up close."), RoundPointsControl, false));
 	}
 
 	// ── 3D detections
@@ -828,6 +870,22 @@ void URammsSettingsPanel::SyncFromSettings(bool bInstant)
 			PGMMaxDepthControl->SetValue(MaxDepth);
 		}
 	}
+	if (PointSizeControl)
+	{
+		PointSizeControl->SetValue(Settings->PointSizeCM);
+	}
+	if (PointDensityControl)
+	{
+		PointDensityControl->SetSelectedIndex(FMath::Clamp(Settings->PointDecimation, 1, 4) - 1);
+	}
+	if (PointColorControl)
+	{
+		PointColorControl->SetSelectedIndex(static_cast<int32>(Settings->PointColorMode));
+	}
+	if (RoundPointsControl)
+	{
+		RoundPointsControl->SetIsOn(Settings->bRoundPoints, bInstant);
+	}
 	if (ZoomButtonControl)
 	{
 		ZoomButtonControl->SetIsOn(Settings->bShowZoomButton, bInstant);
@@ -844,14 +902,27 @@ void URammsSettingsPanel::SyncFromSettings(bool bInstant)
 
 void URammsSettingsPanel::UpdatePGMRows()
 {
-	const bool bShow = ProjectionControl && static_cast<ERammsProjectionMethod>(ProjectionControl->GetSelectedIndex()) == ERammsProjectionMethod::Depth3D;
-	for (UWidget* Row : PGMRows)
-	{
-		if (Row)
+	const ERammsProjectionMethod Method = ProjectionControl ? static_cast<ERammsProjectionMethod>(ProjectionControl->GetSelectedIndex()) : ERammsProjectionMethod::Plane;
+	const bool					 bMesh = Method == ERammsProjectionMethod::Depth3D;
+	const bool					 bPoints = Method == ERammsProjectionMethod::PointCloud;
+	auto Show = [](const TArray<TObjectPtr<UWidget>>& Rows, bool bShow) {
+		for (UWidget* Row : Rows)
 		{
-			Row->SetVisibility(bShow ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+			if (Row)
+			{
+				Row->SetVisibility(bShow ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+			}
 		}
-	}
+	};
+	// The depth range for both; then the edge limit for the mesh only.
+	Show(PGMRows, bMesh || bPoints);
+	Show(MeshOnlyRows, bMesh);
+	Show(PointRows, bPoints);
+}
+
+bool URammsSettingsPanel::ArePointRowsShown() const
+{
+	return PointRows.Num() > 0 && PointRows.Last() && PointRows.Last()->GetVisibility() != ESlateVisibility::Collapsed;
 }
 
 bool URammsSettingsPanel::ArePGMRowsShown() const
@@ -876,6 +947,9 @@ void URammsSettingsPanel::UpdateProjectionHint()
 			break;
 		case ERammsProjectionMethod::Plane:
 			ProjectionHint->SetText(LOCTEXT("HintPlane", "Flat images projected onto a plane."));
+			break;
+		case ERammsProjectionMethod::PointCloud:
+			ProjectionHint->SetText(LOCTEXT("HintPoints", "What the depth camera measured, as points: nothing is stretched across gaps, and the colour can show the camera image, distance or height."));
 			break;
 		default:
 			ProjectionHint->SetText(FText::GetEmpty());

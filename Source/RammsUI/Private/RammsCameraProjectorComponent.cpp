@@ -7,6 +7,7 @@
 #include "Engine/Texture2D.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "RHI.h"
+#include "UObject/ConstructorHelpers.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogRammsPGM, Log, All);
 
@@ -27,6 +28,12 @@ int32 URammsCameraProjectorComponent::GetEffectiveStencilValue() const
 URammsCameraProjectorComponent::URammsCameraProjectorComponent()
 {
 	PrimaryComponentTick.bCanEverTick = false;
+
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> DefaultPointCloud(TEXT("/RammsUI/Materials/M_PointCloud.M_PointCloud"));
+	if (DefaultPointCloud.Succeeded())
+	{
+		PointCloudMaterial = DefaultPointCloud.Object;
+	}
 	// ProcMeshComponent is created lazily in EnsurePGMCreated() because
 	// this component is often instantiated via NewObject (not SpawnActor),
 	// which means CreateDefaultSubobject would silently fail at runtime.
@@ -302,9 +309,9 @@ void URammsCameraProjectorComponent::MaybeUpdatePGM()
 	if (!bEnablePGM)
 		return;
 
-	if (bGPUAccelerated)
+	if (bGPUAccelerated || IsPointCloud())
 	{
-		// GPU path: only needs depth + color textures (no raw data)
+		// GPU path: only needs depth + color textures (no raw data). The point cloud has no CPU path.
 		if (CurrentDepthTexture && CurrentColorTexture)
 		{
 			UpdatePGM_GPU();
@@ -403,6 +410,66 @@ void URammsCameraProjectorComponent::BuildPGMGrid(int32 GridW, int32 GridH)
 		GridW, GridH, NumVerts, NumQuads * 2);
 }
 
+void URammsCameraProjectorComponent::BuildPointGrid(int32 GridW, int32 GridH, int32 Stride, int32 DepthW, int32 DepthH)
+{
+	EnsurePGMCreated();
+	if (!ProcMeshComponent)
+		return;
+
+	const int32 NumPoints = GridW * GridH;
+	const int32 NumVerts = NumPoints * 4;
+
+	// Every vertex sits at the origin; the material's WPO puts it at its point's corner.
+	TArray<FVector>			 Vertices;
+	TArray<FVector>			 Normals;
+	TArray<int32>			 Triangles;
+	TArray<FVector2D>		 UV0;
+	TArray<FVector2D>		 UV1;
+	TArray<FVector2D>		 NoUVs;
+	TArray<FLinearColor>	 NoColors;
+	TArray<FProcMeshTangent> NoTangents;
+
+	Vertices.Init(FVector::ZeroVector, NumVerts + 2);
+	Normals.Init(FVector(-1, 0, 0), NumVerts + 2);
+	UV0.Reserve(NumVerts + 2);
+	UV1.Reserve(NumVerts + 2);
+	Triangles.Reserve(NumPoints * 6);
+
+	static const FVector2D Corners[4] = { FVector2D(-1, -1), FVector2D(1, -1), FVector2D(-1, 1), FVector2D(1, 1) };
+	for (int32 y = 0; y < GridH; ++y)
+	{
+		// The sampled pixel's centre, so the material reads exactly that texel.
+		const double V = (y * Stride + 0.5) / static_cast<double>(DepthH);
+		for (int32 x = 0; x < GridW; ++x)
+		{
+			const double U = (x * Stride + 0.5) / static_cast<double>(DepthW);
+			const int32	 Base = UV0.Num();
+			for (const FVector2D& Corner : Corners)
+			{
+				UV0.Add(FVector2D(U, V));
+				UV1.Add(Corner);
+			}
+			Triangles.Append({ Base, Base + 2, Base + 1, Base + 1, Base + 2, Base + 3 });
+		}
+	}
+
+	// Two sentinels, referenced by no triangle, for bounds the WPO points stay inside (see BuildPGMGrid).
+	const float Extent = MaxDepthCM * 2.0f;
+	Vertices[NumVerts] = FVector(-Extent, -Extent, -Extent);
+	Vertices[NumVerts + 1] = FVector(Extent, Extent, Extent);
+	UV0.Append({ FVector2D::ZeroVector, FVector2D::ZeroVector });
+	UV1.Append({ FVector2D::ZeroVector, FVector2D::ZeroVector });
+
+	ProcMeshComponent->ClearAllMeshSections();
+	ProcMeshComponent->CreateMeshSection_LinearColor(0, Vertices, Triangles, Normals, UV0, UV1, NoUVs, NoUVs, NoColors, NoTangents, false);
+
+	LastGridDepthW = GridW;
+	LastGridDepthH = GridH;
+
+	UE_LOG(LogRammsPGM, Log, TEXT("BuildPointGrid: %dx%d points (every %d px of %dx%d depth, %d verts)"),
+		GridW, GridH, Stride, DepthW, DepthH, NumVerts);
+}
+
 void URammsCameraProjectorComponent::UpdatePGMMaterialParams()
 {
 	if (!PGMMaterialInstance)
@@ -478,6 +545,18 @@ void URammsCameraProjectorComponent::UpdatePGMMaterialParams()
 		FName("PGMColorIntrinsics"),
 		FLinearColor(FocalLengthX, FocalLengthY, PrincipalPointX, PrincipalPointY));
 
+	// Point cloud: size, shape, colour. Harmless on the mesh material, which has no such parameters.
+	PGMMaterialInstance->SetVectorParameterValue(
+		FName("PointSize"),
+		FLinearColor(FMath::Max(0.01f, PointCloud.SizeCM), FMath::Max(0.0f, PointCloud.MinPixels),
+			PointCloud.bRound ? 1.0f : 0.0f, static_cast<float>(PointCloud.ColorMode)));
+	PGMMaterialInstance->SetVectorParameterValue(FName("PointSolidColor"), PointCloud.SolidColor);
+	// The height ramp is above the robot (the owning actor's origin), so it holds wherever it drives.
+	const float OriginZ = GetOwner() ? static_cast<float>(GetOwner()->GetActorLocation().Z) : 0.0f;
+	PGMMaterialInstance->SetVectorParameterValue(
+		FName("PointColorRange"),
+		FLinearColor(MinDepthCM, MaxDepthCM, OriginZ + PointCloud.HeightMinCM, OriginZ + PointCloud.HeightMaxCM));
+
 	// Grid step: UV distance between adjacent grid vertices = 1/(gridDim - 1)
 	int32 Stride = FMath::Max(1, Decimation);
 	int32 GridW = DepthFrameWidth / Stride;
@@ -510,9 +589,11 @@ void URammsCameraProjectorComponent::UpdatePGM_GPU()
 		return;
 	}
 
-	if (!PGMMaterial)
+	UMaterialInterface* ViewMaterial = GetDepthViewMaterial();
+	if (!ViewMaterial)
 	{
-		UE_LOG(LogRammsPGM, Warning, TEXT("UpdatePGM_GPU: PGMMaterial is not set — assign your WPO material"));
+		UE_LOG(LogRammsPGM, Warning, TEXT("UpdatePGM_GPU: %s is not set — assign your WPO material"),
+			IsPointCloud() ? TEXT("PointCloudMaterial") : TEXT("PGMMaterial"));
 		return;
 	}
 
@@ -575,7 +656,7 @@ void URammsCameraProjectorComponent::UpdatePGM_GPU()
 		}
 	}
 
-	int32 Stride = FMath::Max(1, Decimation);
+	int32 Stride = FMath::Max(1, IsPointCloud() ? PointCloud.Decimation : Decimation);
 	// Compute grid size so that vertices land on integer stride steps:
 	// grid index (0..GridW-1) maps to pixel x = index * Stride, similarly for y.
 	int32 GridW = (DepthW - 1) / Stride + 1;
@@ -591,21 +672,27 @@ void URammsCameraProjectorComponent::UpdatePGM_GPU()
 
 	EnsurePGMCreated();
 
-	// Rebuild grid mesh only if decimation or resolution changed
-	if (Decimation != LastGridDecimation || GridW != LastGridDepthW || GridH != LastGridDepthH)
+	// Rebuild grid mesh only if the style, decimation or resolution changed
+	if (Stride != LastGridDecimation || GridW != LastGridDepthW || GridH != LastGridDepthH || DepthRenderStyle != LastGridStyle)
 	{
-		BuildPGMGrid(GridW, GridH);
+		if (IsPointCloud())
+		{
+			BuildPointGrid(GridW, GridH, Stride, DepthW, DepthH);
+		}
+		else
+		{
+			BuildPGMGrid(GridW, GridH);
+		}
+		LastGridDecimation = Stride;
+		LastGridStyle = DepthRenderStyle;
 	}
 
 	// Create / update MID
-	if (PGMMaterial)
+	if (!PGMMaterialInstance || PGMMaterialInstance->Parent != ViewMaterial)
 	{
-		if (!PGMMaterialInstance || PGMMaterialInstance->Parent != PGMMaterial)
-		{
-			PGMMaterialInstance = UMaterialInstanceDynamic::Create(PGMMaterial, this);
-		}
-		ProcMeshComponent->SetMaterial(0, PGMMaterialInstance.Get());
+		PGMMaterialInstance = UMaterialInstanceDynamic::Create(ViewMaterial, this);
 	}
+	ProcMeshComponent->SetMaterial(0, PGMMaterialInstance.Get());
 
 	// Push per-frame parameters (textures + intrinsics)
 	UpdatePGMMaterialParams();
@@ -1199,6 +1286,33 @@ void URammsCameraProjectorComponent::SetPGMEnabled(bool bEnabled)
 	{
 		MaybeUpdatePGM();
 	}
+}
+
+void URammsCameraProjectorComponent::SetDepthRenderStyle(ERammsDepthRenderStyle Style)
+{
+	if (Style == DepthRenderStyle)
+	{
+		return;
+	}
+	DepthRenderStyle = Style;
+	if (ProcMeshComponent)
+	{
+		// The other style's mesh and material must not show for a frame under the new one.
+		ProcMeshComponent->ClearAllMeshSections();
+		LastGridDecimation = -1;
+		LastGridDepthW = 0;
+		LastGridDepthH = 0;
+	}
+	LastPGMTimestamp = 0;
+	MaybeUpdatePGM();
+}
+
+void URammsCameraProjectorComponent::SetPointCloudStyle(const FRammsPointCloudStyle& Style)
+{
+	PointCloud = Style;
+	PointCloud.Decimation = FMath::Max(1, PointCloud.Decimation);
+	LastPGMTimestamp = 0;
+	MaybeUpdatePGM();
 }
 
 void URammsCameraProjectorComponent::SetPGMCustomDepthStencil(bool bEnable, int32 StencilValue)

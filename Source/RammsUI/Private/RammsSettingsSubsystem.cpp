@@ -290,7 +290,7 @@ void URammsSettingsSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 	Super::OnWorldBeginPlay(InWorld);
 
 	URammsUserSettings* Settings = URammsUserSettings::Get();
-	if (static_cast<uint8>(Settings->ProjectionMethod) > static_cast<uint8>(ERammsProjectionMethod::Plane))
+	if (static_cast<uint8>(Settings->ProjectionMethod) > static_cast<uint8>(ERammsProjectionMethod::PointCloud))
 	{
 		// A hand-edited or future ini value: one of ours instead of nothing selected.
 		Settings->ProjectionMethod = ERammsProjectionMethod::Depth3D;
@@ -469,6 +469,34 @@ void URammsSettingsSubsystem::SetPGMMaxDepth(float CM)
 	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, PGMMaxDepthCM));
 }
 
+void URammsSettingsSubsystem::SetPointSize(float CM)
+{
+	URammsUserSettings::Get()->PointSizeCM = FMath::Max(0.1f, CM);
+	ApplyPointCloud();
+	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, PointSizeCM));
+}
+
+void URammsSettingsSubsystem::SetPointDecimation(int32 Decimation)
+{
+	URammsUserSettings::Get()->PointDecimation = FMath::Clamp(Decimation, 1, 4);
+	ApplyPointCloud();
+	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, PointDecimation));
+}
+
+void URammsSettingsSubsystem::SetPointColorMode(ERammsPointColorMode Mode)
+{
+	URammsUserSettings::Get()->PointColorMode = Mode;
+	ApplyPointCloud();
+	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, PointColorMode));
+}
+
+void URammsSettingsSubsystem::SetRoundPoints(bool bRound)
+{
+	URammsUserSettings::Get()->bRoundPoints = bRound;
+	ApplyPointCloud();
+	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, bRoundPoints));
+}
+
 void URammsSettingsSubsystem::SetShowZoomButton(bool bShow)
 {
 	URammsUserSettings::Get()->bShowZoomButton = bShow;
@@ -501,6 +529,7 @@ void URammsSettingsSubsystem::ResetToDefaults()
 	}
 	// Reset is an explicit ask, so the projection goes back to 3D depth (what Map_UI starts with)
 	// even though no method counts as chosen any more.
+	ApplyPointCloud();
 	ApplyProjection(true);
 	ApplyPGM();
 	ApplyDetections();
@@ -524,6 +553,7 @@ void URammsSettingsSubsystem::Changed(FName SettingName)
 
 void URammsSettingsSubsystem::ApplyAll()
 {
+	ApplyPointCloud();
 	ApplyProjection();
 	ApplyPGM();
 	ApplyDetections();
@@ -588,7 +618,7 @@ void URammsSettingsSubsystem::HandleCustomUIEvent(const FRammsUIEvent& Event)
 	TOptional<ERammsProjectionMethod> Method;
 	if (Event.EventName == TEXT("3DProjectionEnabled"))
 	{
-		Method = ERammsProjectionMethod::Depth3D;
+		Method = IsDrawingPoints() ? ERammsProjectionMethod::PointCloud : ERammsProjectionMethod::Depth3D;
 	}
 	else if (Event.EventName == TEXT("PlanarProjectionEnabled"))
 	{
@@ -628,7 +658,10 @@ void URammsSettingsSubsystem::ApplyProjection(bool bForce)
 	// The two turned off first, the one turned on last: each handler owns its own piece (PGM, the
 	// plane mesh, the ellipsoid mesh), and switching the PGM off after a mesh came on would be fine
 	// too, but this order never has two methods drawing at once even for a frame.
-	const bool b3D = Method == ERammsProjectionMethod::Depth3D;
+	// The point cloud is the 3D depth view drawn as points: the same event switches it on, with the
+	// projection managers told first which way to draw it.
+	const bool bPoints = Method == ERammsProjectionMethod::PointCloud;
+	const bool b3D = Method == ERammsProjectionMethod::Depth3D || bPoints;
 	const bool bPlane = Method == ERammsProjectionMethod::Plane;
 	const bool bEllipsoid = Method == ERammsProjectionMethod::Ellipsoid;
 	if (!b3D)
@@ -645,6 +678,7 @@ void URammsSettingsSubsystem::ApplyProjection(bool bForce)
 	}
 	if (b3D)
 	{
+		SetDepthRenderStyle(bPoints ? ERammsDepthRenderStyle::Points : ERammsDepthRenderStyle::Mesh);
 		RammsSettings::BroadcastBool(UI, TEXT("3DProjectionEnabled"), true);
 	}
 	if (bPlane)
@@ -723,6 +757,43 @@ void URammsSettingsSubsystem::ApplyPGM()
 	Push(GET_MEMBER_NAME_CHECKED(URammsUserSettings, PGMMaxEdgeStretchCM), Settings->PGMMaxEdgeStretchCM, Base.X, RammsSettings::PGMStretchEvent);
 	Push(GET_MEMBER_NAME_CHECKED(URammsUserSettings, PGMMinDepthCM), Settings->PGMMinDepthCM, Base.Y, RammsSettings::PGMMinDepthEvent);
 	Push(GET_MEMBER_NAME_CHECKED(URammsUserSettings, PGMMaxDepthCM), Settings->PGMMaxDepthCM, Base.Z, RammsSettings::PGMMaxDepthEvent);
+}
+
+void URammsSettingsSubsystem::ApplyPointCloud()
+{
+	const URammsUserSettings* Settings = URammsUserSettings::Get();
+	const UWorld*			  World = GetWorld();
+	for (TObjectIterator<URammsCameraProjectionManager> It; It; ++It)
+	{
+		if (It->GetWorld() != World || It->IsTemplate())
+		{
+			continue;
+		}
+		FRammsPointCloudStyle Style = It->PointCloud;
+		Style.SizeCM = Settings->PointSizeCM;
+		Style.Decimation = FMath::Clamp(Settings->PointDecimation, 1, 4);
+		Style.ColorMode = Settings->PointColorMode;
+		Style.bRound = Settings->bRoundPoints;
+		It->SetPointCloudStyle(Style);
+	}
+}
+
+void URammsSettingsSubsystem::SetDepthRenderStyle(ERammsDepthRenderStyle Style)
+{
+	const UWorld* World = GetWorld();
+	for (TObjectIterator<URammsCameraProjectionManager> It; It; ++It)
+	{
+		if (It->GetWorld() == World && !It->IsTemplate() && It->DepthRenderStyle != Style)
+		{
+			It->SetDepthRenderStyle(Style);
+		}
+	}
+}
+
+bool URammsSettingsSubsystem::IsDrawingPoints() const
+{
+	const URammsCameraProjectionManager* Manager = FindProjectionManager();
+	return Manager && Manager->DepthRenderStyle == ERammsDepthRenderStyle::Points;
 }
 
 void URammsSettingsSubsystem::ApplyZoom()
@@ -840,6 +911,10 @@ void URammsSettingsSubsystem::MirrorToPropertyStore()
 	UI->SetPropertyAsFloat(TEXT("Settings.PGMMaxEdgeStretchCM"), Settings->PGMMaxEdgeStretchCM);
 	UI->SetPropertyAsFloat(TEXT("Settings.PGMMinDepthCM"), Settings->PGMMinDepthCM);
 	UI->SetPropertyAsFloat(TEXT("Settings.PGMMaxDepthCM"), Settings->PGMMaxDepthCM);
+	UI->SetPropertyAsFloat(TEXT("Settings.PointSizeCM"), Settings->PointSizeCM);
+	UI->SetPropertyAsInt(TEXT("Settings.PointDecimation"), Settings->PointDecimation);
+	UI->SetPropertyAsByte(TEXT("Settings.PointColorMode"), static_cast<uint8>(Settings->PointColorMode));
+	UI->SetPropertyAsBool(TEXT("Settings.RoundPoints"), Settings->bRoundPoints);
 	UI->SetPropertyAsBool(TEXT("Settings.ShowZoomButton"), Settings->bShowZoomButton);
 	UI->SetPropertyAsBool(TEXT("Settings.DoubleTapDragZoom"), Settings->bDoubleTapDragZoom);
 	UI->SetPropertyAsBool(TEXT("Settings.TapOffToDeselect"), Settings->bTapOffToDeselect);
