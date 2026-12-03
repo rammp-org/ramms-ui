@@ -384,6 +384,8 @@ protected:
 	/** Where on the image (0..1) the press started, and on which stream: the tap reports that point,
 	 *  measured when the finger went down, and is dropped if the stream changes before it lifts. */
 	FVector2D ImagePressNormalized = FVector2D::ZeroVector;
+	/** A press CancelImagePress dropped, whose release is still to come (and is taken, to let the pointer go). */
+	bool	  bImagePressCancelled = false;
 	FString	  ImagePressStream;
 	double	  ImagePressTime = 0.0;
 	float	  ImagePressTravel = 0.0f;
@@ -397,9 +399,6 @@ protected:
 
 	/** End this pointer's image press, sending the tap if it was one; true if it was this camera's press. */
 	bool EndImagePress(const FGeometry& InGeometry, const FPointerEvent& PointerEvent);
-
-	/** Forget an image press without sending a tap (capture lost, destructed). */
-	void CancelImagePress();
 
 	/** Send the image tap for a press that started here (see bPostImageTaps), at its point on the image. */
 	void PostImageTap(FVector2D Normalized);
@@ -564,6 +563,33 @@ protected:
 		FDelegateHandle			Handle;
 	};
 	TArray<FProviderSubscription> ProviderSubscriptions;
+
+	/**
+	 * The streams this widget switched on (registered but inactive when it started them): the only ones
+	 * it switches off again. A stream that was already active -- the stream bridge's, active from its
+	 * first frame -- is shared: its projector in the 3D view goes with it, so a camera that stops
+	 * showing it must not stop it for everyone.
+	 */
+	TSet<FString> StreamsActivatedHere;
+
+	/** Start StreamToStart on every provider; true if one has it. Remembers it if it was inactive. */
+	bool ActivateStream(const FString& StreamToStart);
+
+	/** Forget any image press, cancelled or not (capture lost, destructed, a release handled). */
+	void ResetImagePress();
+
+	/** Stop StreamToStop, if this widget switched it on (see StreamsActivatedHere). */
+	void ReleaseStream(const FString& StreamToStop);
+
+	/** The latest frame a provider holds for this stream (nullptr if none yet), and its timestamp. */
+	UTexture* FindLatestFrame(const FString& FrameStreamID, int64& OutTimestamp) const;
+
+	/**
+	 * Show the latest frames the providers hold for StreamID and DataStreamID now, rather than the
+	 * previous stream's frame (or nothing) until the next one arrives: a stream the robot sent while
+	 * this camera showed another, or before it was created, and then stopped sending.
+	 */
+	void ShowLatestFrames();
 
 	/** Cached depth format from the data stream provider (auto-detected on first frame) */
 	ERammsDepthFormat CachedDataDepthFormat = ERammsDepthFormat::Unknown;
@@ -835,6 +861,19 @@ public:
 	 *  itself, not its letterbox, with a frame to measure it by, and not a camera window that drags. */
 	UFUNCTION(BlueprintPure, Category = "Camera|Detection")
 	bool IsImageTapAt(FVector2D ScreenPosition) const;
+
+	/** Drop an image press in progress without sending a tap (the image moved under the finger: see
+	 *  URammsCameraOverlayPortal). Its release still comes to this widget, which lets the pointer go. */
+	UFUNCTION(BlueprintCallable, Category = "Camera|Detection")
+	void CancelImagePress();
+
+	/**
+	 * How long ago the newest frame of StreamID arrived, in seconds (when the stream bridge received
+	 * it, not when the robot took it); -1 before any. A frame that arrived while this widget showed
+	 * another stream counts: it is the one shown (see ShowLatestFrames).
+	 */
+	UFUNCTION(BlueprintPure, Category = "Camera|Streams")
+	float GetFrameAgeSeconds() const;
 
 	/** How many image taps this camera has sent (for tests). */
 	UFUNCTION(BlueprintPure, Category = "Camera|Detection")

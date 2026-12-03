@@ -768,7 +768,7 @@ void URammsCameraWidget::NativeDestruct()
 	UE_LOG(LogRammsCameraWidget, Log, TEXT("[%s] NativeDestruct: StreamID='%s' Subscriptions=%d"),
 		*GetName(), *StreamID, ProviderSubscriptions.Num());
 
-	CancelImagePress();
+	ResetImagePress();
 	UnregisterCorner();
 	StopStream();
 
@@ -2510,17 +2510,7 @@ void URammsCameraWidget::StartStream()
 			ProviderSubscriptions.Add(Sub);
 		}
 
-		bool bStarted = false;
-		for (auto& Sub : ProviderSubscriptions)
-		{
-			if (Sub.Object.IsValid() && Sub.Interface)
-			{
-				if (Sub.Interface->StartStream(StreamID))
-				{
-					bStarted = true;
-				}
-			}
-		}
+		const bool bStarted = ActivateStream(StreamID);
 		UE_LOG(LogRammsCameraWidget, Log, TEXT("[%s] StartStream('%s') %s — %d subscriptions"), *GetName(), *StreamID,
 			bStarted ? TEXT("succeeded") : TEXT("not yet registered (will receive when available)"),
 			ProviderSubscriptions.Num());
@@ -2529,31 +2519,132 @@ void URammsCameraWidget::StartStream()
 	// Start data stream if configured
 	if (!DataStreamID.IsEmpty())
 	{
-		for (auto& Sub : ProviderSubscriptions)
-		{
-			if (Sub.Object.IsValid() && Sub.Interface)
-			{
-				Sub.Interface->StartStream(DataStreamID);
-			}
-		}
+		ActivateStream(DataStreamID);
 	}
+
+	ShowLatestFrames();
 }
 
 void URammsCameraWidget::StopStream()
 {
-	// Stop streams on all providers (but keep delegate subscriptions alive)
-	for (auto& Sub : ProviderSubscriptions)
+	// Stop only what this widget switched on (but keep delegate subscriptions alive)
+	ReleaseStream(StreamID);
+	ReleaseStream(DataStreamID);
+}
+
+bool URammsCameraWidget::ActivateStream(const FString& StreamToStart)
+{
+	if (StreamToStart.IsEmpty())
+	{
+		return false;
+	}
+	bool bWasActive = false;
+	for (const FProviderSubscription& Sub : ProviderSubscriptions)
+	{
+		if (Sub.Object.IsValid() && Sub.Interface && Sub.Interface->IsStreamActive(StreamToStart))
+		{
+			bWasActive = true;
+		}
+	}
+	bool bStarted = false;
+	for (FProviderSubscription& Sub : ProviderSubscriptions)
+	{
+		if (Sub.Object.IsValid() && Sub.Interface && Sub.Interface->StartStream(StreamToStart))
+		{
+			bStarted = true;
+		}
+	}
+	if (bStarted && !bWasActive)
+	{
+		StreamsActivatedHere.Add(StreamToStart);
+	}
+	return bStarted;
+}
+
+void URammsCameraWidget::ReleaseStream(const FString& StreamToStop)
+{
+	if (StreamToStop.IsEmpty() || StreamsActivatedHere.Remove(StreamToStop) == 0)
+	{
+		return;
+	}
+	for (FProviderSubscription& Sub : ProviderSubscriptions)
 	{
 		if (Sub.Object.IsValid() && Sub.Interface)
 		{
-			if (!StreamID.IsEmpty())
+			Sub.Interface->StopStream(StreamToStop);
+		}
+	}
+}
+
+UTexture* URammsCameraWidget::FindLatestFrame(const FString& FrameStreamID, int64& OutTimestamp) const
+{
+	OutTimestamp = 0;
+	UTexture* Latest = nullptr;
+	if (FrameStreamID.IsEmpty())
+	{
+		return nullptr;
+	}
+	for (const FProviderSubscription& Sub : ProviderSubscriptions)
+	{
+		if (!Sub.Object.IsValid() || !Sub.Interface)
+		{
+			continue;
+		}
+		UTexture*	Texture = Sub.Interface->GetStreamTexture(FrameStreamID);
+		const int64 Timestamp = Sub.Interface->GetLastFrameTimestamp(FrameStreamID);
+		if (Texture && (!Latest || Timestamp > OutTimestamp))
+		{
+			Latest = Texture;
+			OutTimestamp = Timestamp;
+		}
+	}
+	return Latest;
+}
+
+float URammsCameraWidget::GetFrameAgeSeconds() const
+{
+	int64 Newest = 0;
+	for (const FProviderSubscription& Sub : ProviderSubscriptions)
+	{
+		if (Sub.Object.IsValid() && Sub.Interface && !StreamID.IsEmpty())
+		{
+			Newest = FMath::Max(Newest, Sub.Interface->GetLastFrameTimestamp(StreamID));
+		}
+	}
+	if (Newest <= 0)
+	{
+		return -1.0f;
+	}
+	return static_cast<float>(FMath::Max<int64>(0, FDateTime::UtcNow().GetTicks() - Newest)) / static_cast<float>(ETimespan::TicksPerSecond);
+}
+
+void URammsCameraWidget::ShowLatestFrames()
+{
+	if (!StreamID.IsEmpty() && (CurrentTextureStreamID != StreamID || !CurrentTexture))
+	{
+		int64 Timestamp = 0;
+		if (UTexture* Latest = FindLatestFrame(StreamID, Timestamp))
+		{
+			OnCameraFrameReady(StreamID, Latest, Timestamp);
+		}
+		else if (CurrentTexture)
+		{
+			// Nothing from this camera yet: a blank, not the last camera's picture under this one's name
+			CurrentTexture = nullptr;
+			CurrentTextureStreamID = StreamID;
+			if (CameraImage && ViewMode != ERammsCameraViewMode::Data)
 			{
-				Sub.Interface->StopStream(StreamID);
+				CameraImage->SetBrushFromTexture(nullptr);
+				CameraImage->SetColorAndOpacity(FLinearColor(0.05f, 0.05f, 0.05f, 1.0f));
 			}
-			if (!DataStreamID.IsEmpty())
-			{
-				Sub.Interface->StopStream(DataStreamID);
-			}
+		}
+	}
+	if (!DataStreamID.IsEmpty() && !CurrentDataTexture)
+	{
+		int64 Timestamp = 0;
+		if (UTexture* Latest = FindLatestFrame(DataStreamID, Timestamp))
+		{
+			OnCameraFrameReady(DataStreamID, Latest, Timestamp);
 		}
 	}
 }
@@ -2632,13 +2723,26 @@ void URammsCameraWidget::NativeOnMouseCaptureLost(const FCaptureLostEvent& Captu
 {
 	// Our own release lets go of the pointer after the press has ended; anything else means the
 	// press was taken away, so the next press on the image must not be refused as already active.
-	CancelImagePress();
+	ResetImagePress();
 	Super::NativeOnMouseCaptureLost(CaptureLostEvent);
 }
 
 void URammsCameraWidget::CancelImagePress()
 {
+	// The pointer is still this widget's (it captured it): its release must still come here, to let it
+	// go, but sends nothing.
+	if (bImagePress)
+	{
+		bImagePress = false;
+		bImagePressCancelled = true;
+		ImagePressStream.Reset();
+	}
+}
+
+void URammsCameraWidget::ResetImagePress()
+{
 	bImagePress = false;
+	bImagePressCancelled = false;
 	ImagePressPointer = INDEX_NONE;
 	ImagePressStream.Reset();
 }
@@ -2646,6 +2750,10 @@ void URammsCameraWidget::CancelImagePress()
 bool URammsCameraWidget::BeginImagePress(const FPointerEvent& PointerEvent)
 {
 	FVector2D Normalized;
+	if (bImagePressCancelled)
+	{
+		ResetImagePress(); // a new press: the cancelled one's release won't come to this widget now
+	}
 	if (bImagePress || !IsImageTapAt(PointerEvent.GetScreenSpacePosition())
 		|| !BBoxOverlay->ScreenToPaneNormalized(PointerEvent.GetScreenSpacePosition(), BBoxOverlay->MarkerPane, Normalized))
 	{
@@ -2664,12 +2772,18 @@ bool URammsCameraWidget::BeginImagePress(const FPointerEvent& PointerEvent)
 
 bool URammsCameraWidget::EndImagePress(const FGeometry& InGeometry, const FPointerEvent& PointerEvent)
 {
-	if (!bImagePress || PointerEvent.IsTouchEvent() != bImagePressTouch || static_cast<int32>(PointerEvent.GetPointerIndex()) != ImagePressPointer)
+	const bool bThisPointer = PointerEvent.IsTouchEvent() == bImagePressTouch && static_cast<int32>(PointerEvent.GetPointerIndex()) == ImagePressPointer;
+	if (bImagePressCancelled && bThisPointer)
+	{
+		ResetImagePress(); // the cancelled press's release: handled (the pointer is let go), no tap
+		return true;
+	}
+	if (!bImagePress || !bThisPointer)
 	{
 		return false;
 	}
 	const FString PressStream = ImagePressStream;
-	CancelImagePress();
+	ResetImagePress();
 	ImagePressTravel = FMath::Max(ImagePressTravel, static_cast<float>(FVector2D::Distance(ImagePressStart, PointerEvent.GetScreenSpacePosition())));
 	// A tap, not a drag or a long press: about the 3D view's allowance (in screen pixels, scaled by
 	// the widget's DPI scale).
@@ -2958,17 +3072,8 @@ void URammsCameraWidget::SetDataStreamID(const FString& NewDataStreamID)
 	if (DataStreamID == NewDataStreamID)
 		return;
 
-	// Stop existing data stream on all providers
-	if (!DataStreamID.IsEmpty())
-	{
-		for (auto& Sub : ProviderSubscriptions)
-		{
-			if (Sub.Object.IsValid() && Sub.Interface)
-			{
-				Sub.Interface->StopStream(DataStreamID);
-			}
-		}
-	}
+	// Stop the existing data stream, if this widget switched it on
+	ReleaseStream(DataStreamID);
 
 	DataStreamID = NewDataStreamID;
 	CurrentDataTexture = nullptr;
@@ -2976,16 +3081,11 @@ void URammsCameraWidget::SetDataStreamID(const FString& NewDataStreamID)
 	CachedStreamMaterialParams.Empty();
 	bOverlayDiagLogged = false;
 
-	// Start new data stream
+	// Start the new data stream, and show its latest frame now
 	if (!DataStreamID.IsEmpty())
 	{
-		for (auto& Sub : ProviderSubscriptions)
-		{
-			if (Sub.Object.IsValid() && Sub.Interface)
-			{
-				Sub.Interface->StartStream(DataStreamID);
-			}
-		}
+		ActivateStream(DataStreamID);
+		ShowLatestFrames();
 	}
 }
 
