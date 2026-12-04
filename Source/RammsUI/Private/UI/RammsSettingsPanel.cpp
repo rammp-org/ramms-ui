@@ -303,6 +303,34 @@ void URammsSettingsPanel::BuildContent(UVerticalBox* Sections)
 		AddRow(Section, LOCTEXT("ProjectionTitle", "Projection method"),
 			LOCTEXT("ProjectionDesc", "How the camera images are drawn into the 3D scene."), Control, true);
 
+		// The surfaces' shapes: the ellipsoid's top only for "Ellipsoid", the plane's size only for
+		// "Plane" (UpdatePGMRows).
+		EllipsoidTopControl = WidgetTree->ConstructWidget<URammsSettingsSlider>(URammsSettingsSlider::StaticClass());
+		EllipsoidTopControl->Setup(URammsUserSettings::GetEllipsoidTopHeightSteps(), [](float CM) {
+			return CM <= 0.0f ? LOCTEXT("EllipsoidOpen", "Open (bowl)") : RammsSettingsPanelPrivate::DepthText(CM);
+		});
+		EllipsoidTopControl->OnCommitted.AddWeakLambda(this, [this](float CM) {
+			if (URammsSettingsSubsystem* Settings = URammsSettingsSubsystem::Get(this))
+			{
+				Settings->SetEllipsoidTopHeight(CM);
+			}
+		});
+		EllipsoidRows.Append(AddRow(Section, LOCTEXT("EllipsoidTopTitle", "Ellipsoid top height"),
+			LOCTEXT("EllipsoidTopDesc", "How high the ellipsoid reaches above its widest point, where cameras that look upward, such as the fisheyes, are drawn. Open leaves it a bowl. Applies when you let go."),
+			EllipsoidTopControl, true));
+
+		PlaneSizeControl = WidgetTree->ConstructWidget<URammsSettingsSlider>(URammsSettingsSlider::StaticClass());
+		PlaneSizeControl->Setup(URammsUserSettings::GetPlaneSizeSteps(), [](float CM) { return RammsSettingsPanelPrivate::DepthText(CM); });
+		PlaneSizeControl->OnCommitted.AddWeakLambda(this, [this](float CM) {
+			if (URammsSettingsSubsystem* Settings = URammsSettingsSubsystem::Get(this))
+			{
+				Settings->SetPlaneSize(CM);
+			}
+		});
+		PlaneRows.Append(AddRow(Section, LOCTEXT("PlaneSizeTitle", "Plane size"),
+			LOCTEXT("PlaneSizeDesc", "How far the plane reaches around the chair, side to side. Smaller leaves out the far floor, where faraway things stretch out; larger shows more. Applies when you let go."),
+			PlaneSizeControl, true));
+
 		// The 3D depth mesh's limits: the edge limit only for "3D depth", the depth range for it and
 		// "Point cloud" (UpdatePGMRows).
 		PGMStretchControl = MakePGMSlider(URammsUserSettings::GetPGMStretchSteps(), [](URammsSettingsSubsystem* Settings, float CM) { Settings->SetPGMMaxEdgeStretch(CM); });
@@ -472,6 +500,7 @@ void URammsSettingsPanel::BuildContent(UVerticalBox* Sections)
 		});
 		AddRow(Section, LOCTEXT("OrbitPointTitle", "Orbit point ahead of the chair"),
 			LOCTEXT("OrbitPointDesc", "Moves the point the 3D view turns around out in front of the wheelchair, where the arm works. Applies when you let go."), OrbitPointControl, true);
+
 	}
 
 	// ── Zoom: for anyone who cannot pinch
@@ -965,6 +994,14 @@ void URammsSettingsPanel::SyncFromSettings(bool bInstant)
 	{
 		OrbitPointControl->SetValue(Settings->OrbitPointAheadCM);
 	}
+	if (EllipsoidTopControl)
+	{
+		EllipsoidTopControl->SetValue(Settings->EllipsoidTopHeightCM);
+	}
+	if (PlaneSizeControl)
+	{
+		PlaneSizeControl->SetValue(Settings->PlaneSizeCM);
+	}
 	if (ZoomButtonControl)
 	{
 		ZoomButtonControl->SetIsOn(Settings->bShowZoomButton, bInstant);
@@ -1005,11 +1042,23 @@ void URammsSettingsPanel::UpdatePGMRows()
 	Show(PGMRows, bMesh || bPoints);
 	Show(MeshOnlyRows, bMesh);
 	Show(PointRows, bPoints);
+	Show(EllipsoidRows, Method == ERammsProjectionMethod::Ellipsoid);
+	Show(PlaneRows, Method == ERammsProjectionMethod::Plane);
 }
 
 bool URammsSettingsPanel::ArePointRowsShown() const
 {
 	return PointRows.Num() > 0 && PointRows.Last() && PointRows.Last()->GetVisibility() != ESlateVisibility::Collapsed;
+}
+
+bool URammsSettingsPanel::AreEllipsoidRowsShown() const
+{
+	return EllipsoidRows.Num() > 0 && EllipsoidRows.Last() && EllipsoidRows.Last()->GetVisibility() != ESlateVisibility::Collapsed;
+}
+
+bool URammsSettingsPanel::ArePlaneRowsShown() const
+{
+	return PlaneRows.Num() > 0 && PlaneRows.Last() && PlaneRows.Last()->GetVisibility() != ESlateVisibility::Collapsed;
 }
 
 bool URammsSettingsPanel::ArePGMRowsShown() const

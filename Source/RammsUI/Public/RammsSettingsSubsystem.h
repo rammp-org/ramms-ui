@@ -126,6 +126,17 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
 	void SetOrbitPointAhead(float CM);
 
+	/** How far the ellipsoid projection reaches above its rim, in cm (0: a bowl, open at the top). */
+	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
+	void SetEllipsoidTopHeight(float CM);
+
+	/** How wide the projection plane is, side to side, in cm (every static mesh tagged ProjectionPlaneTag). */
+	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
+	void SetPlaneSize(float CM);
+
+	/** The component tag of a projection plane that the Plane size setting sizes. */
+	static const FName ProjectionPlaneTag;
+
 	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
 	void SetShowZoomButton(bool bShow);
 
@@ -219,6 +230,9 @@ private:
 
 	/** Put the zoom button on the viewport, or take it off, as the setting says. */
 	void ApplyZoom();
+
+	/** Size every ProjectionPlaneTag mesh in the world to the Plane size setting. */
+	void ApplyPlaneSize();
 
 	/** The scene's projection manager (the one drawing the 3D depth mesh, if several). */
 	URammsCameraProjectionManager* FindProjectionManager() const;
