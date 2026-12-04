@@ -618,6 +618,7 @@ void URammsSettingsSubsystem::ResetToDefaults()
 	ApplyDetections();
 	ApplyDisplay();
 	ApplyZoom();
+	ApplyPlaneSize();
 	Changed(NAME_None);
 }
 
