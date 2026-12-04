@@ -85,6 +85,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
 	void SetShowDetectionLabels(bool bShow);
 
+	/** The camera image on the 3D scene built from depth (every ARammsDepthSheet). */
+	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
+	void SetDepthSheetCameraImage(bool bShow);
+
 	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
 	void SetInterfaceScale(float Scale);
 
@@ -194,6 +198,7 @@ public:
 	 */
 	void ApplyTo(class URammsDetectionWorldMarkers* Markers) const;
 	void ApplyTo(class URammsDetectionWorldLabels* Labels) const;
+	void ApplyTo(class ARammsDepthSheet* Sheet) const;
 
 	/** A setting changed (its property name on URammsUserSettings); None after a reset. */
 	UPROPERTY(BlueprintAssignable, Category = "RAMMS|Settings")

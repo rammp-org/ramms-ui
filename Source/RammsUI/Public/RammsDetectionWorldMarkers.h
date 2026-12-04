@@ -92,6 +92,7 @@
 #include "RammsDetectionWorldMarkers.generated.h"
 
 class URammsBridgeSubsystem;
+class IRammsCameraProvider; // ForEachCameraProvider: the header did not compile on its own without it
 
 /** One detection resolved to a world position. */
 USTRUCT(BlueprintType)

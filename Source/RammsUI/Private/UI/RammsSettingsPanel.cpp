@@ -501,6 +501,17 @@ void URammsSettingsPanel::BuildContent(UVerticalBox* Sections)
 		AddRow(Section, LOCTEXT("OrbitPointTitle", "Orbit point ahead of the chair"),
 			LOCTEXT("OrbitPointDesc", "Moves the point the 3D view turns around out in front of the wheelchair, where the arm works. Applies when you let go."), OrbitPointControl, true);
 
+		DepthSheetImageControl = WidgetTree->ConstructWidget<URammsSettingsSwitch>(URammsSettingsSwitch::StaticClass());
+		DepthSheetImageControl->OnChanged.AddWeakLambda(this, [this](bool bOn) {
+			if (URammsSettingsSubsystem* Settings = URammsSettingsSubsystem::Get(this))
+			{
+				Settings->SetDepthSheetCameraImage(bOn);
+			}
+		});
+		AddRow(Section, LOCTEXT("DepthSheetImageTitle", "Camera image on the 3D scene"),
+			LOCTEXT("DepthSheetImageDesc", "Paints the camera's picture onto the shapes built from the depth camera. Off shows them plain."),
+			DepthSheetImageControl, false);
+
 	}
 
 	// ── Zoom: for anyone who cannot pinch
@@ -993,6 +1004,10 @@ void URammsSettingsPanel::SyncFromSettings(bool bInstant)
 	if (OrbitPointControl)
 	{
 		OrbitPointControl->SetValue(Settings->OrbitPointAheadCM);
+	}
+	if (DepthSheetImageControl)
+	{
+		DepthSheetImageControl->SetIsOn(Settings->bDepthSheetCameraImage, bInstant);
 	}
 	if (EllipsoidTopControl)
 	{

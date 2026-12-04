@@ -7,10 +7,12 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/UserInterfaceSettings.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "Framework/Application/SlateApplication.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
 #include "RammsCameraProjectionManager.h"
+#include "RammsDepthSheet.h"
 #include "RammsDetectionWorldMarkers.h"
 #include "RammsUIEventTypes.h"
 #include "RammsUISubsystem.h"
@@ -441,6 +443,13 @@ void URammsSettingsSubsystem::SetShowDetectionLabels(bool bShow)
 	URammsUserSettings::Get()->bShowDetectionLabels = bShow;
 	ApplyDetections();
 	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, bShowDetectionLabels));
+}
+
+void URammsSettingsSubsystem::SetDepthSheetCameraImage(bool bShow)
+{
+	URammsUserSettings::Get()->bDepthSheetCameraImage = bShow;
+	ApplyDetections();
+	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, bDepthSheetCameraImage));
 }
 
 void URammsSettingsSubsystem::SetInterfaceScale(float Scale)
@@ -999,9 +1008,30 @@ void URammsSettingsSubsystem::ApplyTo(URammsDetectionWorldLabels* Labels) const
 	}
 }
 
+void URammsSettingsSubsystem::ApplyTo(ARammsDepthSheet* Sheet) const
+{
+	if (!Sheet)
+	{
+		return;
+	}
+	const URammsUserSettings* Settings = URammsUserSettings::Get();
+	if (ShouldPush(GET_MEMBER_NAME_CHECKED(URammsUserSettings, bDepthSheetCameraImage), Settings->bDepthSheetCameraImage))
+	{
+		Sheet->SetShowCameraImage(Settings->bDepthSheetCameraImage);
+	}
+}
+
 void URammsSettingsSubsystem::ApplyDetections()
 {
 	const UWorld* World = GetWorld();
+	// The depth sheets too: the 3D scene built from depth, which the detections sit in.
+	if (UWorld* SheetWorld = GetWorld())
+	{
+		for (TActorIterator<ARammsDepthSheet> It(SheetWorld); It; ++It)
+		{
+			ApplyTo(*It);
+		}
+	}
 	for (TObjectIterator<URammsDetectionWorldMarkers> It; It; ++It)
 	{
 		if (It->GetWorld() == World && !It->IsTemplate())
@@ -1042,6 +1072,7 @@ void URammsSettingsSubsystem::MirrorToPropertyStore()
 	UI->SetPropertyAsFloat(TEXT("Settings.DetectionBoxHoldSeconds"), Settings->DetectionBoxHoldSeconds);
 	UI->SetPropertyAsBool(TEXT("Settings.FadeAgingDetectionBoxes"), Settings->bFadeAgingDetectionBoxes);
 	UI->SetPropertyAsBool(TEXT("Settings.ShowDetectionLabels"), Settings->bShowDetectionLabels);
+	UI->SetPropertyAsBool(TEXT("Settings.DepthSheetCameraImage"), Settings->bDepthSheetCameraImage);
 	UI->SetPropertyAsFloat(TEXT("Settings.InterfaceScale"), Settings->InterfaceScale);
 	UI->SetPropertyAsFloat(TEXT("Settings.PGMMaxEdgeStretchCM"), Settings->PGMMaxEdgeStretchCM);
 	UI->SetPropertyAsFloat(TEXT("Settings.PGMMinDepthCM"), Settings->PGMMinDepthCM);

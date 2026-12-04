@@ -37,6 +37,7 @@ void URammsUserSettings::ResetToDefaults()
 	bShowDetectionLabels = true;
 	InterfaceScale = 1.0f;
 	OrbitPointAheadCM = 0.0f;
+	bDepthSheetCameraImage = true;
 	EllipsoidTopHeightCM = 100.0f;
 	PlaneSizeCM = 1000.0f;
 	bShowZoomButton = true;

@@ -128,6 +128,9 @@ public:
 	URammsSettingsSlider* GetOrbitPointControl() const { return OrbitPointControl; }
 
 	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
+	URammsSettingsSwitch* GetDepthSheetImageControl() const { return DepthSheetImageControl; }
+
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
 	URammsSettingsSlider* GetEllipsoidTopControl() const { return EllipsoidTopControl; }
 
 	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
@@ -303,6 +306,9 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<URammsSettingsSlider> OrbitPointControl;
+
+	UPROPERTY(Transient)
+	TObjectPtr<URammsSettingsSwitch> DepthSheetImageControl;
 
 	UPROPERTY(Transient)
 	TObjectPtr<URammsSettingsSlider> EllipsoidTopControl;

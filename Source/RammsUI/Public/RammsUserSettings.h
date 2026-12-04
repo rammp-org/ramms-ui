@@ -184,6 +184,13 @@ public:
 	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Camera", meta = (ClampMin = "0", UIMax = "200", Units = "cm"))
 	float OrbitPointAheadCM = 0.0f;
 
+	/**
+	 * Put the camera's colour image on the 3D scene built from depth (the depth sheet and its boxes).
+	 * Off leaves them their material's plain look.
+	 */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Camera")
+	bool bDepthSheetCameraImage = true;
+
 	// ── Projection surfaces ─────────────────────────────
 
 	/**

@@ -255,6 +255,9 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Projection")
 	void SetProjectionEnabled(bool bEnabled);
 
+	UFUNCTION(BlueprintPure, Category = "Projection")
+	bool IsProjectionEnabled() const { return bProjectionEnabled; }
+
 	/** Enable or disable the PGM mesh at runtime */
 	UFUNCTION(BlueprintCallable, Category = "PGM")
 	void SetPGMEnabled(bool bEnabled);

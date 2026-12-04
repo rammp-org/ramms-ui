@@ -2,8 +2,9 @@
 
 `ARammsDepthSheet` turns the scene camera's depth stream into a live 3D mesh, rebuilt about
 5 times a second. Near objects are drawn in front of a background layer. Behind each object that
-layer carries the floor or wall on flat, so there is no hole in its shape. The filled-in part is
-drawn dimmer, because it is a guess.
+layer carries the floor or wall on flat, so there is no hole in its shape. Each near object is drawn as an upright box fitted to its
+depth samples, not as rough triangles. The camera's colour image is painted onto the shapes; a
+switch in the settings menu turns that off.
 
 It is a prototype: each rebuild shows the latest frame only, with no fusion of earlier frames.
 
@@ -28,7 +29,8 @@ It is a prototype: each rebuild shows the latest frame only, with no fusion of e
    ramms-ui-bridge-test depthsheet --seconds 0
    ```
 
-   This streams a room (floor, walls, ceiling) with a box sliding left and right, as the scene
+   This streams a room (floor, walls, ceiling) with a box sliding left and right and a second box
+   turned at an angle, as the scene
    camera. Ctrl+C stops it. While it runs, it replaces the scene camera image.
 
 4. Look at the world origin. The camera sits 1.2 m up, facing +X. The room runs from X = 0 to 4.5 m,
@@ -36,10 +38,21 @@ It is a prototype: each rebuild shows the latest frame only, with no fusion of e
 
 You should see:
 
-- the floor, walls and ceiling as one coloured mesh, coloured from near (orange) to far (blue);
-- the box in front of the wall, moving;
-- a dimmer patch on the wall and floor behind the box, which is the filled-in background. There is
-  no hole, and no "curtain" hanging from the box's edges to the wall.
+- the floor, walls and ceiling as one mesh, with the camera image on it (the checked floor);
+- the yellow box in front of the wall, moving, drawn as a solid box with its camera colours. Its size should match
+  the real one, 60 x 60 x 70 cm. The log shows each fitted box (`LogRammsDepthSheet: 1 box(es)`, then
+  its centre and size) whenever the number of boxes changes;
+- a ball on the right, which the sliding box passes in front of. It is drawn as a box squared to the
+  camera, about 56 cm a side, and stays put (and whole) while the sliding box hides part of it;
+- a second, blue box standing still to the left, turned 35 degrees to the camera, so two of its faces
+  are in view. It should be fitted at that angle, at its real size (50 x 40 x 100 cm), with nothing
+  guessed: seen from a corner, its depth is measured, not guessed;
+- a plain grey patch on the wall and floor behind the box, which is the filled-in background (the
+  camera never saw it, so it gets no image). There is no hole, and no "curtain" hanging from the
+  box's edges to the wall. The box's hidden back faces are plain grey for the same reason.
+
+Turn the camera image off in the settings menu (gear, **3D view**, **Camera image on the 3D scene**)
+and everything is drawn plain grey and lit.
 
 Options for the test command: `--noise 10` adds 10 mm of depth noise, `--still` holds the box still,
 and `--rate 5` sends 5 frames a second.
@@ -71,8 +84,39 @@ the level and change its settings under **RAMMS | Depth Sheet**.
 | Max Depth Jump Ratio | 0.06 | Cuts the mesh where depth jumps by more than 6% (object edges) |
 | Fill Behind Objects | on | The background layer behind near objects |
 | Fill Max Object Width | 0.35 | The widest object filled behind, as a fraction of the image width |
-| Filled Brightness | 0.5 | Brightness of the filled-in part. 1 draws it like the rest |
-| Material | `M_DepthSheet` (unlit, the vertex colours) | Use your own material; the mesh has UVs across the depth image |
+| Remember Background | on | While the camera holds still, remembers the furthest surface seen at each point and draws it behind whatever stands in front, however wide. Forgotten when the camera moves (2 cm or 1 degree) |
+| Background Forget Seconds | 8 | Something standing in front this long becomes the background |
+| Draw Objects As Boxes | on | Each near object as an upright box, not triangles |
+| Box Depth Guess | 1 | How deep to make a box, as a fraction of its width (the camera sees only its front). It never reaches past the wall behind it |
+| Track Boxes | on | Follows each box from frame to frame: smooths it, joins the pieces it is cut into, keeps it while hidden |
+| Box Hold Seconds | 10 | How long a hidden or out-of-view box is kept |
+| Box Gone Seconds | 0.4 | How long a box is kept once the camera sees through where it was |
+| Box Size / Move Smoothing | 0.5 / 0.1 s | Smoothing of a box's size, and of its place and turn |
+| Box Snap Down | 25 cm | Reaches a box down to the floor under it, when the floor is at most this far below |
+| Show Camera Image | on | Paints the camera image on. Follows the settings menu switch |
+| Color Stream ID | (from the depth stream's camera) | Which colour stream to paint on |
+| Material | `M_DepthSheetCamera` (lit) | Use your own material, see below |
+
+## Your own material
+
+The sheet makes a dynamic instance of its Material and sets two parameters on it, if they exist:
+
+| Parameter | Type | Value |
+| --- | --- | --- |
+| `CameraTexture` | Texture | The latest colour camera image |
+| `CameraImageAmount` | Scalar | 1 with the camera image on, 0 with it off |
+
+The mesh carries:
+
+- **UV0**: the camera image coordinates of each vertex, so `CameraTexture` sampled with UV0 lands on
+  what the camera saw.
+- **Vertex colour**: white. **Alpha** is 1 where the camera saw the surface, 0 where it is a guess
+  (the filled-in background, a box's hidden faces). `M_DepthSheetCamera` blends the image by
+  `CameraImageAmount × VertexColor.A`, so guessed parts stay plain.
+- **Polygroups**: 0 seen background, 1 filled-in background, 2 object (sheet), 3 box.
+
+Leave the material's colour override off (the actor does): the engine's vertex colour material is
+missing in a packaged game and crashes it.
 
 ## If nothing appears
 
@@ -84,7 +128,15 @@ waiting for:
 - *waiting for depth bytes*: normal for the first moment after turning it on.
 - Empty status but nothing visible: the mesh is at the camera's pose, which may be out of view.
 
+Blueprint can read the boxes of the last rebuild with `Get Object Boxes`: each box's world centre,
+size, rotation, and how much of its depth was guessed.
+
 ## Known limits
+
+- Boxes are only drawn for objects narrower than Fill Max Object Width, with at least Min Box Samples
+  samples. The background (floor, walls) is still a sheet, not boxes.
+- A box seen face-on has its depth (front to back) guessed: the camera only sees the front and top.
+  Seen from a corner, its depth is measured.
 
 - The background is filled row by row, so a hidden corner (two walls meeting behind an object) is
   bridged with a flat surface.
