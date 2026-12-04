@@ -539,6 +539,13 @@ void URammsSettingsSubsystem::SetOrbitPointAhead(float CM)
 	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, OrbitPointAheadCM));
 }
 
+void URammsSettingsSubsystem::SetEllipsoidTopHeight(float CM)
+{
+	// Nothing to push: URammsProjectionDomeComponent reads it each frame.
+	URammsUserSettings::Get()->EllipsoidTopHeightCM = FMath::Clamp(CM, 0.0f, 1000.0f);
+	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, EllipsoidTopHeightCM));
+}
+
 void URammsSettingsSubsystem::SetCameraOverlayFit(ERammsCameraOverlayFit Fit)
 {
 	// Nothing to push: URammsCameraOverlayPortal reads it as it lays out its frame.
@@ -1004,6 +1011,7 @@ void URammsSettingsSubsystem::MirrorToPropertyStore()
 	UI->SetPropertyAsByte(TEXT("Settings.PointColorMode"), static_cast<uint8>(Settings->PointColorMode));
 	UI->SetPropertyAsBool(TEXT("Settings.RoundPoints"), Settings->bRoundPoints);
 	UI->SetPropertyAsFloat(TEXT("Settings.OrbitPointAheadCM"), Settings->OrbitPointAheadCM);
+	UI->SetPropertyAsFloat(TEXT("Settings.EllipsoidTopHeightCM"), Settings->EllipsoidTopHeightCM);
 	UI->SetPropertyAsBool(TEXT("Settings.ShowZoomButton"), Settings->bShowZoomButton);
 	UI->SetPropertyAsBool(TEXT("Settings.DoubleTapDragZoom"), Settings->bDoubleTapDragZoom);
 	UI->SetPropertyAsBool(TEXT("Settings.TapOffToDeselect"), Settings->bTapOffToDeselect);

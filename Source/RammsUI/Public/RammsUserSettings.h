@@ -184,6 +184,16 @@ public:
 	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Camera", meta = (ClampMin = "0", UIMax = "200", Units = "cm"))
 	float OrbitPointAheadCM = 0.0f;
 
+	// ── Projection surfaces ─────────────────────────────
+
+	/**
+	 * How far the ellipsoid projection reaches above its rim (its widest point), in cm: the height of
+	 * its top half, where cameras that see above their own height (the fisheyes) are drawn. 0 leaves
+	 * it a bowl, open at the top. Read by URammsProjectionDomeComponent, the ellipsoid's top half.
+	 */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Projection", meta = (ClampMin = "0", UIMax = "400", Units = "cm"))
+	float EllipsoidTopHeightCM = 100.0f;
+
 	// ── Zoom ────────────────────────────────────────────
 
 	/**
@@ -220,4 +230,7 @@ public:
 
 	/** The steps of the panel's orbit point slider, in cm. */
 	static const TArray<float>& GetOrbitPointAheadSteps();
+
+	/** The steps of the panel's ellipsoid top height slider, in cm. */
+	static const TArray<float>& GetEllipsoidTopHeightSteps();
 };

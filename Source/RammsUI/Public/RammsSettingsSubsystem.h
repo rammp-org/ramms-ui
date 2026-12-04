@@ -126,6 +126,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
 	void SetOrbitPointAhead(float CM);
 
+	/** How far the ellipsoid projection reaches above its rim, in cm (0: a bowl, open at the top). */
+	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
+	void SetEllipsoidTopHeight(float CM);
+
 	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
 	void SetShowZoomButton(bool bShow);
 

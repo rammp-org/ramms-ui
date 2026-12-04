@@ -472,6 +472,19 @@ void URammsSettingsPanel::BuildContent(UVerticalBox* Sections)
 		});
 		AddRow(Section, LOCTEXT("OrbitPointTitle", "Orbit point ahead of the chair"),
 			LOCTEXT("OrbitPointDesc", "Moves the point the 3D view turns around out in front of the wheelchair, where the arm works. Applies when you let go."), OrbitPointControl, true);
+
+		EllipsoidTopControl = WidgetTree->ConstructWidget<URammsSettingsSlider>(URammsSettingsSlider::StaticClass());
+		EllipsoidTopControl->Setup(URammsUserSettings::GetEllipsoidTopHeightSteps(), [](float CM) {
+			return CM <= 0.0f ? LOCTEXT("EllipsoidOpen", "Open (bowl)") : RammsSettingsPanelPrivate::DepthText(CM);
+		});
+		EllipsoidTopControl->OnCommitted.AddWeakLambda(this, [this](float CM) {
+			if (URammsSettingsSubsystem* Settings = URammsSettingsSubsystem::Get(this))
+			{
+				Settings->SetEllipsoidTopHeight(CM);
+			}
+		});
+		AddRow(Section, LOCTEXT("EllipsoidTopTitle", "Ellipsoid top height"),
+			LOCTEXT("EllipsoidTopDesc", "How high the ellipsoid projection reaches above its widest point, where cameras that look upward, such as the fisheyes, are drawn. Open leaves it a bowl. Applies when you let go."), EllipsoidTopControl, true);
 	}
 
 	// ── Zoom: for anyone who cannot pinch
@@ -964,6 +977,10 @@ void URammsSettingsPanel::SyncFromSettings(bool bInstant)
 	if (OrbitPointControl)
 	{
 		OrbitPointControl->SetValue(Settings->OrbitPointAheadCM);
+	}
+	if (EllipsoidTopControl)
+	{
+		EllipsoidTopControl->SetValue(Settings->EllipsoidTopHeightCM);
 	}
 	if (ZoomButtonControl)
 	{

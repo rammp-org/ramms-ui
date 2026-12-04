@@ -37,6 +37,7 @@ void URammsUserSettings::ResetToDefaults()
 	bShowDetectionLabels = true;
 	InterfaceScale = 1.0f;
 	OrbitPointAheadCM = 0.0f;
+	EllipsoidTopHeightCM = 100.0f;
 	bShowZoomButton = true;
 	bDoubleTapDragZoom = true;
 	bTapOffToDeselect = true;
@@ -63,6 +64,12 @@ const TArray<float>& URammsUserSettings::GetPGMStretchSteps()
 const TArray<float>& URammsUserSettings::GetPointSizeSteps()
 {
 	static const TArray<float> Steps = { 0.5f, 1.0f, 1.5f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 8.0f, 10.0f };
+	return Steps;
+}
+
+const TArray<float>& URammsUserSettings::GetEllipsoidTopHeightSteps()
+{
+	static const TArray<float> Steps = { 0.0f, 25.0f, 50.0f, 75.0f, 100.0f, 125.0f, 150.0f, 175.0f, 200.0f, 250.0f, 300.0f, 400.0f };
 	return Steps;
 }
 
