@@ -95,11 +95,14 @@ the level and change its settings under **RAMMS | Depth Sheet**.
 | Box Snap Down | 25 cm | Reaches a box down to the floor under it, when the floor is at most this far below |
 | Show Camera Image | on | Paints the camera image on. Follows the settings menu switch |
 | Color Stream ID | (from the depth stream's camera) | Which colour stream to paint on |
-| Material | `M_DepthSheetCamera` (lit) | Use your own material, see below |
+| Material | (none) | Your own material, drawn while the camera image is off. With the image on, `M_DepthSheetCamera` draws |
 
 ## Your own material
 
-The sheet makes a dynamic instance of its Material and sets two parameters on it, if they exist:
+The settings switch **Camera image on the 3D scene** picks the material: on, `M_DepthSheetCamera` with the
+camera image; off, your own Material (or `M_DepthSheetCamera` with the image turned down, if you set none).
+
+The sheet makes a dynamic instance of the material in use and sets two parameters on it, if they exist:
 
 | Parameter | Type | Value |
 | --- | --- | --- |

@@ -266,8 +266,10 @@ public:
 	// -- Look --------------------------------------------------------------------
 
 	/**
-	 * The sheet's material. Empty: M_DepthSheetCamera, lit and two-sided, grey with the camera image
-	 * over it. The sheet makes a dynamic instance of whichever it uses and sets, when present:
+	 * Your own material for the sheet, used while the camera image is off (bShowCameraImage, the
+	 * settings menu's "Camera image on the 3D scene"). With the image on, or with this empty, the sheet
+	 * draws with M_DepthSheetCamera: lit and two-sided, grey with the camera image over it. The sheet
+	 * makes a dynamic instance of whichever it uses and sets, when present:
 	 *   CameraTexture     (texture) the camera's colour image, as it arrives;
 	 *   CameraImageAmount (scalar)  1 with the camera image on (bShowCameraImage), 0 with it off.
 	 * UV channel 0 is where each vertex falls in the camera image (0..1), boxes included, so a

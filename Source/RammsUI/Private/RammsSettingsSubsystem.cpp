@@ -1014,11 +1014,9 @@ void URammsSettingsSubsystem::ApplyTo(ARammsDepthSheet* Sheet) const
 	{
 		return;
 	}
-	const URammsUserSettings* Settings = URammsUserSettings::Get();
-	if (ShouldPush(GET_MEMBER_NAME_CHECKED(URammsUserSettings, bDepthSheetCameraImage), Settings->bDepthSheetCameraImage))
-	{
-		Sheet->SetShowCameraImage(Settings->bDepthSheetCameraImage);
-	}
+	// Always, not only once changed: the menu switch is the one place this is set, so a sheet placed in a
+	// level with its own Show Camera Image setting follows the menu too.
+	Sheet->SetShowCameraImage(URammsUserSettings::Get()->bDepthSheetCameraImage);
 }
 
 void URammsSettingsSubsystem::ApplyDetections()

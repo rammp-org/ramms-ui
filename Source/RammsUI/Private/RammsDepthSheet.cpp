@@ -145,7 +145,14 @@ void ARammsDepthSheet::EndPlay(const EEndPlayReason::Type EndPlayReason)
 
 void ARammsDepthSheet::ApplyLook()
 {
-	UMaterialInterface* Look = Material ? Material.Get() : DefaultMaterial.Get();
+	// The camera image on: the camera image material (M_DepthSheetCamera). Off: your own Material, or the
+	// camera image material with the image turned down when there is none. A Material of your own that
+	// reads CameraTexture / CameraImageAmount is still given them.
+	UMaterialInterface* Look = (bShowCameraImage || !Material) ? DefaultMaterial.Get() : Material.Get();
+	if (!Look)
+	{
+		Look = Material.Get();
+	}
 	if (!Look && GEngine)
 	{
 		Look = GEngine->VertexColorMaterial;
@@ -172,10 +179,11 @@ void ARammsDepthSheet::ApplyLook()
 
 void ARammsDepthSheet::SetShowCameraImage(bool bShow)
 {
+	const bool bChanged = bShowCameraImage != bShow;
 	bShowCameraImage = bShow;
-	if (MaterialInstance)
+	if (bChanged || !MaterialInstance)
 	{
-		MaterialInstance->SetScalarParameterValue(TEXT("CameraImageAmount"), bShow ? 1.0f : 0.0f);
+		ApplyLook(); // the switch picks the material, not only the image's amount
 	}
 }
 
