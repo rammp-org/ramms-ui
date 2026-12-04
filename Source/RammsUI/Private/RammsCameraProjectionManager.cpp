@@ -571,6 +571,13 @@ void URammsCameraProjectionManager::OnCameraFrameReady(const FString& StreamID, 
 	// 1. Try to find a projector where this is the primary (color) stream
 	if (TObjectPtr<URammsCameraProjectorComponent>* Found = Projectors.Find(StreamID))
 	{
+		// A stream re-registered in place -- new intrinsics, lens or size (URammsStreamCameraBridge) --
+		// tells no one, so its projector takes the new calibration with the stream's next frame.
+		FRammsCameraStreamInfo Info;
+		if (Provider && Provider->GetStreamInfo(StreamID, Info))
+		{
+			(*Found)->RefreshCalibration(Info);
+		}
 		if (RawData && RawData->Num() > 0)
 		{
 			(*Found)->SetColorTextureWithData(Texture, Timestamp,

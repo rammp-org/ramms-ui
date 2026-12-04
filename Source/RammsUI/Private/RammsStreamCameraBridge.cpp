@@ -77,6 +77,53 @@ namespace
 		Out = { static_cast<float>(Fx), static_cast<float>(Fy), static_cast<float>(Cx), static_cast<float>(Cy) };
 		return true;
 	}
+
+	/**
+	 * The lens model from metadata intrinsics {"distortion_model": "...", "d": [...]}, in ROS
+	 * CameraInfo terms. Pinhole when absent, or for a Brown-Conrady model whose coefficients are all
+	 * zero; an unknown model name is treated as a pinhole, with a warning from the caller.
+	 */
+	bool ReadLensFromMeta(const TSharedPtr<FJsonObject>& Meta, ERammsCameraModel& OutModel, TArray<float>& OutD, FString& OutName)
+	{
+		OutModel = ERammsCameraModel::Pinhole;
+		OutD.Reset();
+		OutName.Reset();
+		const TSharedPtr<FJsonObject>* IntrObj = nullptr;
+		if (!Meta.IsValid() || !Meta->TryGetObjectField(TEXT("intrinsics"), IntrObj) || !IntrObj->IsValid())
+		{
+			return true;
+		}
+		(*IntrObj)->TryGetStringField(TEXT("distortion_model"), OutName);
+		const TArray<TSharedPtr<FJsonValue>>* DArray = nullptr;
+		if ((*IntrObj)->TryGetArrayField(TEXT("d"), DArray))
+		{
+			for (const TSharedPtr<FJsonValue>& V : *DArray)
+			{
+				double Value = 0.0;
+				OutD.Add(V.IsValid() && V->TryGetNumber(Value) ? static_cast<float>(Value) : 0.0f);
+			}
+		}
+		const FString Name = OutName.ToLower();
+		if (Name == TEXT("equidistant") || Name == TEXT("fisheye") || Name == TEXT("kannala_brandt"))
+		{
+			OutModel = ERammsCameraModel::Equidistant;
+		}
+		else if (Name == TEXT("plumb_bob") || Name == TEXT("rational_polynomial") || Name == TEXT("brown_conrady"))
+		{
+			const bool bAnyNonZero = OutD.ContainsByPredicate([](float V) { return !FMath::IsNearlyZero(V); });
+			OutModel = bAnyNonZero ? ERammsCameraModel::BrownConrady : ERammsCameraModel::Pinhole;
+		}
+		else if (!Name.IsEmpty() && Name != TEXT("pinhole") && Name != TEXT("none"))
+		{
+			OutD.Reset();
+			return false;
+		}
+		if (OutModel == ERammsCameraModel::Pinhole)
+		{
+			OutD.Reset();
+		}
+		return true;
+	}
 } // namespace
 
 void URammsStreamCameraBridge::OnStreamFrameReceived(
@@ -132,6 +179,14 @@ void URammsStreamCameraBridge::OnStreamFrameReceived(
 			TArray<float> SentIntrinsics;
 			bStaleRegistration = Registered.Width != Texture->GetSizeX() || Registered.Height != Texture->GetSizeY()
 				|| (bHasMeta && ReadIntrinsicsFromMeta(Meta, SentIntrinsics) && SentIntrinsics != Registered.Intrinsics);
+			ERammsCameraModel SentModel;
+			TArray<float>	  SentD;
+			FString			  SentName;
+			if (!bStaleRegistration && bHasMeta && ReadIntrinsicsFromMeta(Meta, SentIntrinsics))
+			{
+				ReadLensFromMeta(Meta, SentModel, SentD, SentName);
+				bStaleRegistration = SentModel != Registered.CameraModel || SentD != Registered.Distortion;
+			}
 		}
 	}
 	const bool bNeedsRegistration = bNewStreamID || bStaleRegistration;
@@ -238,8 +293,15 @@ void URammsStreamCameraBridge::OnStreamFrameReceived(
 					Info.StreamRole = ERammsStreamRole::Color;
 			}
 
-			// Extract intrinsics [fx, fy, cx, cy]
+			// Extract intrinsics [fx, fy, cx, cy], and the lens they are for
 			ReadIntrinsicsFromMeta(Meta, Info.Intrinsics);
+			FString ModelName;
+			if (!ReadLensFromMeta(Meta, Info.CameraModel, Info.Distortion, ModelName))
+			{
+				UE_LOG(LogRammsStreamBridge, Warning,
+					TEXT("Stream '%s': distortion_model '%s' is not one RammsUI knows (pinhole, plumb_bob, rational_polynomial, equidistant); projecting it as a pinhole"),
+					*StreamID, *ModelName);
+			}
 
 			// Extract extrinsic transform
 			FTransform ExtractedTransform;
@@ -294,10 +356,11 @@ void URammsStreamCameraBridge::OnStreamFrameReceived(
 		ChannelStreamIDs.Add(ChannelID, StreamID);
 
 		UE_LOG(LogRammsStreamBridge, Log,
-			TEXT("%s stream '%s' (group='%s', role=%d, %dx%d, fmt=%s, intrinsics=%d)"),
+			TEXT("%s stream '%s' (group='%s', role=%d, %dx%d, fmt=%s, intrinsics=%d, lens=%s)"),
 			bNewStreamID ? TEXT("Auto-registered") : TEXT("Re-registered"),
 			*StreamID, *Info.GroupID, static_cast<int32>(Info.StreamRole),
-			Width, Height, *Info.PixelFormat, Info.Intrinsics.Num());
+			Width, Height, *Info.PixelFormat, Info.Intrinsics.Num(),
+			*StaticEnum<ERammsCameraModel>()->GetNameStringByValue(static_cast<int64>(Info.CameraModel)));
 	}
 	else if (bHasMeta)
 	{

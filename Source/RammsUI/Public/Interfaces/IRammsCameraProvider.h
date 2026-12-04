@@ -38,6 +38,22 @@ enum class ERammsDepthFormat : uint8
 };
 
 /**
+ * How a camera's lens maps a ray to the image: what URammsCameraProjectorComponent projects
+ * through (RammsProjection.ush). Sent as the metadata intrinsics' "distortion_model" with its
+ * coefficients "d", in ROS CameraInfo terms.
+ */
+UENUM(BlueprintType)
+enum class ERammsCameraModel : uint8
+{
+	/** Pinhole: a ray theta off the axis lands f tan(theta) from the principal point. No "distortion_model", or zero "d". */
+	Pinhole,
+	/** Pinhole with Brown-Conrady distortion: ROS "plumb_bob" (k1 k2 p1 p2 k3) or "rational_polynomial" (k1 k2 p1 p2 k3 k4 k5 k6). */
+	BrownConrady,
+	/** Equidistant fisheye: lands f theta_d, theta_d = theta (1 + k1 theta^2 + k2 theta^4 + k3 theta^6 + k4 theta^8). ROS "equidistant", OpenCV fisheye. */
+	Equidistant,
+};
+
+/**
  * Camera stream information
  */
 USTRUCT(BlueprintType)
@@ -94,6 +110,14 @@ struct FRammsCameraStreamInfo
 	/** Camera intrinsics (fx, fy, cx, cy) - empty if not available */
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Camera")
 	TArray<float> Intrinsics;
+
+	/** The lens model the intrinsics are for (metadata intrinsics "distortion_model"). Pinhole when not sent. */
+	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Camera")
+	ERammsCameraModel CameraModel = ERammsCameraModel::Pinhole;
+
+	/** The model's coefficients in ROS order (metadata intrinsics "d"): see ERammsCameraModel. Empty for a pinhole. */
+	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Camera")
+	TArray<float> Distortion;
 
 	/** Camera extrinsic — world-space pose (position + orientation). Identity if not available. */
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Camera")

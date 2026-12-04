@@ -117,10 +117,12 @@ void URammsCameraProjectorComponent::UpdateDecalSize()
 	const float Fx = FMath::Max(FocalLengthX, 1.0f);
 	const float Fy = FMath::Max(FocalLengthY, 1.0f);
 
-	// Conservative half-extents of the frustum at max distance
-	const float HalfWidth = MaxProjectionDistance * (float)ImageWidth / (2.0f * Fx);
-	const float HalfHeight = MaxProjectionDistance * (float)ImageHeight / (2.0f * Fy);
-	const float HalfDepth = MaxProjectionDistance * 0.5f;
+	// Conservative half-extents of the frustum at max distance. A fisheye sees up to and past
+	// 90 degrees off its axis, where its focal length says nothing about the extent: a cube.
+	const bool	bFisheye = CameraModel == ERammsCameraModel::Equidistant;
+	const float HalfWidth = bFisheye ? MaxProjectionDistance : MaxProjectionDistance * (float)ImageWidth / (2.0f * Fx);
+	const float HalfHeight = bFisheye ? MaxProjectionDistance : MaxProjectionDistance * (float)ImageHeight / (2.0f * Fy);
+	const float HalfDepth = bFisheye ? MaxProjectionDistance : MaxProjectionDistance * 0.5f;
 
 	// Inflate decal volume for culling robustness. The projection material
 	// handles the actual frustum masking, so oversized bounds are safe.
@@ -150,6 +152,27 @@ void URammsCameraProjectorComponent::UpdateMaterialParameters()
 
 	MaterialInstance->SetScalarParameterValue(FName("FadeWidth"), FadeWidth);
 	MaterialInstance->SetScalarParameterValue(FName("TargetStencil"), (float)GetEffectiveStencilValue());
+
+	// The lens model, packed as RammsProjection.ush's "Lens models" reads it.
+	const auto	 D = [this](int32 Index) { return Distortion.IsValidIndex(Index) ? Distortion[Index] : 0.0f; };
+	FLinearColor Distortion0(0.0f, 0.0f, 0.0f, 0.0f);
+	FLinearColor Distortion1(0.0f, 0.0f, 0.0f, 0.0f);
+	switch (CameraModel)
+	{
+		case ERammsCameraModel::BrownConrady:
+			Distortion0 = FLinearColor(D(0), D(1), D(2), D(3)); // k1 k2 p1 p2
+			Distortion1 = FLinearColor(D(4), D(5), D(6), D(7)); // k3 k4 k5 k6
+			break;
+		case ERammsCameraModel::Equidistant:
+			Distortion0 = FLinearColor(D(0), D(1), D(2), D(3)); // k1 k2 k3 k4
+			break;
+		default:
+			break;
+	}
+	MaterialInstance->SetScalarParameterValue(FName("CameraModel"), static_cast<float>(static_cast<uint8>(CameraModel)));
+	MaterialInstance->SetVectorParameterValue(FName("Distortion"), Distortion0);
+	MaterialInstance->SetVectorParameterValue(FName("Distortion2"), Distortion1);
+	MaterialInstance->SetScalarParameterValue(FName("LensLimit"), GetLensLimit());
 
 	UpdateCameraTransformParameters();
 }
@@ -1173,12 +1196,81 @@ void URammsCameraProjectorComponent::SetDepthTextureWithData(
 	MaybeUpdatePGM();
 }
 
+float URammsCameraProjectorComponent::GetLensLimit() const
+{
+	const auto D = [this](int32 Index) { return static_cast<double>(Distortion.IsValidIndex(Index) ? Distortion[Index] : 0.0f); };
+	if (CameraModel == ERammsCameraModel::Equidistant)
+	{
+		// The first theta where d(theta_d)/d(theta) stops being positive.
+		const double K1 = D(0), K2 = D(1), K3 = D(2), K4 = D(3);
+		constexpr double Step = 0.0005;
+		for (double Theta = Step; Theta < UE_DOUBLE_PI; Theta += Step)
+		{
+			const double T2 = Theta * Theta;
+			if (1.0 + T2 * (3.0 * K1 + T2 * (5.0 * K2 + T2 * (7.0 * K3 + T2 * 9.0 * K4))) <= 0.0)
+			{
+				return static_cast<float>(Theta - Step);
+			}
+		}
+		return static_cast<float>(UE_DOUBLE_PI);
+	}
+	if (CameraModel == ERammsCameraModel::BrownConrady)
+	{
+		// The first r where r * radial(r) stops growing, or the denominator nears zero; checked out
+		// to r = 20 (a field of view of 174 degrees), which no pinhole-model lens reaches.
+		const double K1 = D(0), K2 = D(1), K3 = D(4), K4 = D(5), K5 = D(6), K6 = D(7);
+		const auto	 Distorted = [&](double R, bool& bPole) {
+			  const double R2 = R * R;
+			  const double Den = 1.0 + R2 * (K4 + R2 * (K5 + R2 * K6));
+			  bPole = Den <= 1e-3;
+			  return R * (1.0 + R2 * (K1 + R2 * (K2 + R2 * K3))) / Den;
+		};
+		constexpr double Step = 0.001;
+		bool			 bPole = false;
+		double			 Previous = 0.0;
+		for (double R = Step; R <= 20.0; R += Step)
+		{
+			const double Now = Distorted(R, bPole);
+			if (bPole || Now <= Previous)
+			{
+				const double Limit = R - Step;
+				return static_cast<float>(Limit * Limit);
+			}
+			Previous = Now;
+		}
+		return 400.0f;
+	}
+	return 0.0f;
+}
+
+bool URammsCameraProjectorComponent::RefreshCalibration(const FRammsCameraStreamInfo& StreamInfo)
+{
+	if (bCalibrationApplied && StreamInfo.Intrinsics == AppliedIntrinsics && StreamInfo.CameraModel == AppliedCameraModel
+		&& StreamInfo.Distortion == AppliedDistortion && FIntPoint(StreamInfo.Width, StreamInfo.Height) == AppliedSize)
+	{
+		return false;
+	}
+	UE_LOG(LogRammsPGM, Log, TEXT("Projector for '%s': calibration changed (%dx%d, lens %d), applied"),
+		*StreamInfo.StreamID, StreamInfo.Width, StreamInfo.Height, static_cast<int32>(StreamInfo.CameraModel));
+	SetIntrinsicsFromStreamInfo(StreamInfo);
+	return true;
+}
+
 void URammsCameraProjectorComponent::SetIntrinsicsFromStreamInfo(const FRammsCameraStreamInfo& StreamInfo)
 {
+	AppliedIntrinsics = StreamInfo.Intrinsics;
+	AppliedCameraModel = StreamInfo.CameraModel;
+	AppliedDistortion = StreamInfo.Distortion;
+	AppliedSize = FIntPoint(StreamInfo.Width, StreamInfo.Height);
+	bCalibrationApplied = true;
+
 	ImageWidth = StreamInfo.Width;
 	ImageHeight = StreamInfo.Height;
 
 	bColorHasIntrinsics = StreamInfo.Intrinsics.Num() >= 4;
+	// The lens goes with the colour stream's own intrinsics; borrowed depth intrinsics are a pinhole's.
+	CameraModel = bColorHasIntrinsics ? StreamInfo.CameraModel : ERammsCameraModel::Pinhole;
+	Distortion = bColorHasIntrinsics ? StreamInfo.Distortion : TArray<float>();
 	if (bColorHasIntrinsics)
 	{
 		FocalLengthX = StreamInfo.Intrinsics[0];
