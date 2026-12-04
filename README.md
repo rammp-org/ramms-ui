@@ -164,6 +164,13 @@ Real-time camera-feed projection onto scene surfaces using Deferred Decals.
 4. **Material reprojection** — The deferred decal material (`RammsProjection.ush`) samples the camera texture and reprojects it into world space using the camera intrinsics, lens model and pose vectors.
 5. **Stencil masking & edge fade** — Per-projector stencil value and UV-space edge fade prevent bleeding.
 
+### Projection surfaces
+
+The projectors draw on whatever surfaces carry the target stencil; the plugin has two meshes for a robot-centred one (the project places them, e.g. RammpUI's `BP_CameraProjection`):
+
+- **`StaticMeshes/ellipsoid`**: a closed ellipsoid, 150 × 100 × 100 cm radii around its origin, its faces facing in. From outside, the near side is back-facing and culled, so the robot stays in view and the far inside wall takes the projection; from inside it is a 360° room. Cameras that see above their own height (fisheyes) land on the upper half.
+- **`StaticMeshes/half_ellipsoid`**: its lower half, a bowl open at the top (its rim at the origin): above the rim nothing is projected.
+
 ### Material parameters
 
 | Parameter | Type | Description |
