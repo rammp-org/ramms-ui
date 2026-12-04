@@ -532,6 +532,13 @@ void URammsSettingsSubsystem::SetTapOffToDeselect(bool bEnable)
 	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, bTapOffToDeselect));
 }
 
+void URammsSettingsSubsystem::SetOrbitPointAhead(float CM)
+{
+	// Nothing to push: the project's orbit camera reads it each frame and eases to it.
+	URammsUserSettings::Get()->OrbitPointAheadCM = FMath::Clamp(CM, 0.0f, 500.0f);
+	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, OrbitPointAheadCM));
+}
+
 void URammsSettingsSubsystem::SetCameraOverlayFit(ERammsCameraOverlayFit Fit)
 {
 	// Nothing to push: URammsCameraOverlayPortal reads it as it lays out its frame.
@@ -996,6 +1003,7 @@ void URammsSettingsSubsystem::MirrorToPropertyStore()
 	UI->SetPropertyAsInt(TEXT("Settings.PointDecimation"), Settings->PointDecimation);
 	UI->SetPropertyAsByte(TEXT("Settings.PointColorMode"), static_cast<uint8>(Settings->PointColorMode));
 	UI->SetPropertyAsBool(TEXT("Settings.RoundPoints"), Settings->bRoundPoints);
+	UI->SetPropertyAsFloat(TEXT("Settings.OrbitPointAheadCM"), Settings->OrbitPointAheadCM);
 	UI->SetPropertyAsBool(TEXT("Settings.ShowZoomButton"), Settings->bShowZoomButton);
 	UI->SetPropertyAsBool(TEXT("Settings.DoubleTapDragZoom"), Settings->bDoubleTapDragZoom);
 	UI->SetPropertyAsBool(TEXT("Settings.TapOffToDeselect"), Settings->bTapOffToDeselect);
