@@ -131,6 +131,17 @@ public:
 	URammsSettingsSlider* GetEllipsoidTopControl() const { return EllipsoidTopControl; }
 
 	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
+	URammsSettingsSlider* GetPlaneSizeControl() const { return PlaneSizeControl; }
+
+	/** Whether the ellipsoid rows are showing (they are while "Ellipsoid" is selected). */
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
+	bool AreEllipsoidRowsShown() const;
+
+	/** Whether the plane rows are showing (they are while "Plane" is selected). */
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
+	bool ArePlaneRowsShown() const;
+
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
 	URammsSettingsSwitch* GetZoomButtonControl() const { return ZoomButtonControl; }
 
 	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
@@ -295,6 +306,17 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<URammsSettingsSlider> EllipsoidTopControl;
+
+	/** The ellipsoid's rows and their dividers, shown only for "Ellipsoid". */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UWidget>> EllipsoidRows;
+
+	UPROPERTY(Transient)
+	TObjectPtr<URammsSettingsSlider> PlaneSizeControl;
+
+	/** The plane's rows and their dividers, shown only for "Plane". */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UWidget>> PlaneRows;
 
 	UPROPERTY(Transient)
 	TObjectPtr<URammsSettingsSwitch> TapOffControl;

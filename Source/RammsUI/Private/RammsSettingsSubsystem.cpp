@@ -2,7 +2,9 @@
 
 #include "RammsSettingsSubsystem.h"
 
+#include "Components/StaticMeshComponent.h"
 #include "Engine/GameViewportClient.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/UserInterfaceSettings.h"
 #include "Engine/World.h"
 #include "Framework/Application/SlateApplication.h"
@@ -539,6 +541,44 @@ void URammsSettingsSubsystem::SetOrbitPointAhead(float CM)
 	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, OrbitPointAheadCM));
 }
 
+const FName URammsSettingsSubsystem::ProjectionPlaneTag(TEXT("RammsProjectionPlane"));
+
+void URammsSettingsSubsystem::SetPlaneSize(float CM)
+{
+	URammsUserSettings::Get()->PlaneSizeCM = FMath::Clamp(CM, 100.0f, 10000.0f);
+	ApplyPlaneSize();
+	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, PlaneSizeCM));
+}
+
+void URammsSettingsSubsystem::ApplyPlaneSize()
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+	const float Size = URammsUserSettings::Get()->PlaneSizeCM;
+	for (TObjectIterator<UStaticMeshComponent> It; It; ++It)
+	{
+		UStaticMeshComponent* Plane = *It;
+		if (!IsValid(Plane) || Plane->GetWorld() != World || !Plane->ComponentHasTag(ProjectionPlaneTag) || !Plane->GetStaticMesh())
+		{
+			continue;
+		}
+		// Its mesh's own width (the engine plane is 100 cm) and the parent's scale: Size world cm wide.
+		const FVector MeshSize = Plane->GetStaticMesh()->GetBoundingBox().GetSize();
+		const FVector Parent = Plane->GetAttachParent() ? Plane->GetAttachParent()->GetComponentScale().GetAbs() : FVector::OneVector;
+		if (MeshSize.X < KINDA_SMALL_NUMBER || MeshSize.Y < KINDA_SMALL_NUMBER || Parent.X < KINDA_SMALL_NUMBER || Parent.Y < KINDA_SMALL_NUMBER)
+		{
+			continue;
+		}
+		FVector Scale = Plane->GetRelativeScale3D();
+		Scale.X = Size / (MeshSize.X * Parent.X);
+		Scale.Y = Size / (MeshSize.Y * Parent.Y);
+		Plane->SetRelativeScale3D(Scale);
+	}
+}
+
 void URammsSettingsSubsystem::SetEllipsoidTopHeight(float CM)
 {
 	// Nothing to push: URammsProjectionDomeComponent reads it each frame.
@@ -603,6 +643,7 @@ void URammsSettingsSubsystem::ApplyAll()
 	ApplyDetections();
 	ApplyDisplay();
 	ApplyZoom();
+	ApplyPlaneSize();
 	MirrorToPropertyStore();
 }
 
@@ -1012,6 +1053,7 @@ void URammsSettingsSubsystem::MirrorToPropertyStore()
 	UI->SetPropertyAsBool(TEXT("Settings.RoundPoints"), Settings->bRoundPoints);
 	UI->SetPropertyAsFloat(TEXT("Settings.OrbitPointAheadCM"), Settings->OrbitPointAheadCM);
 	UI->SetPropertyAsFloat(TEXT("Settings.EllipsoidTopHeightCM"), Settings->EllipsoidTopHeightCM);
+	UI->SetPropertyAsFloat(TEXT("Settings.PlaneSizeCM"), Settings->PlaneSizeCM);
 	UI->SetPropertyAsBool(TEXT("Settings.ShowZoomButton"), Settings->bShowZoomButton);
 	UI->SetPropertyAsBool(TEXT("Settings.DoubleTapDragZoom"), Settings->bDoubleTapDragZoom);
 	UI->SetPropertyAsBool(TEXT("Settings.TapOffToDeselect"), Settings->bTapOffToDeselect);

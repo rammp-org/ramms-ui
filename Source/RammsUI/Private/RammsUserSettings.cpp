@@ -38,6 +38,7 @@ void URammsUserSettings::ResetToDefaults()
 	InterfaceScale = 1.0f;
 	OrbitPointAheadCM = 0.0f;
 	EllipsoidTopHeightCM = 100.0f;
+	PlaneSizeCM = 1000.0f;
 	bShowZoomButton = true;
 	bDoubleTapDragZoom = true;
 	bTapOffToDeselect = true;
@@ -70,6 +71,12 @@ const TArray<float>& URammsUserSettings::GetPointSizeSteps()
 const TArray<float>& URammsUserSettings::GetEllipsoidTopHeightSteps()
 {
 	static const TArray<float> Steps = { 0.0f, 25.0f, 50.0f, 75.0f, 100.0f, 125.0f, 150.0f, 175.0f, 200.0f, 250.0f, 300.0f, 400.0f };
+	return Steps;
+}
+
+const TArray<float>& URammsUserSettings::GetPlaneSizeSteps()
+{
+	static const TArray<float> Steps = { 200.0f, 300.0f, 400.0f, 500.0f, 600.0f, 800.0f, 1000.0f, 1200.0f, 1500.0f, 2000.0f, 2500.0f, 3000.0f };
 	return Steps;
 }
 

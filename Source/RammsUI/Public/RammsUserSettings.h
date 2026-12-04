@@ -194,6 +194,13 @@ public:
 	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Projection", meta = (ClampMin = "0", UIMax = "400", Units = "cm"))
 	float EllipsoidTopHeightCM = 100.0f;
 
+	/**
+	 * How wide the projection plane is, side to side, in cm (it is square, around the robot).
+	 * URammsSettingsSubsystem sizes every static mesh tagged RammsProjectionPlane to it.
+	 */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Projection", meta = (ClampMin = "100", UIMax = "3000", Units = "cm"))
+	float PlaneSizeCM = 1000.0f;
+
 	// ── Zoom ────────────────────────────────────────────
 
 	/**
@@ -233,4 +240,7 @@ public:
 
 	/** The steps of the panel's ellipsoid top height slider, in cm. */
 	static const TArray<float>& GetEllipsoidTopHeightSteps();
+
+	/** The steps of the panel's plane size slider, in cm. */
+	static const TArray<float>& GetPlaneSizeSteps();
 };
