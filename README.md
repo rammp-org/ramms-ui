@@ -178,6 +178,7 @@ Real-time camera-feed projection onto scene surfaces using Deferred Decals.
 | `CameraModel` | Scalar | The lens model (`ERammsCameraModel`): 0 pinhole, 1 Brown-Conrady, 2 equidistant fisheye |
 | `Distortion` | Vector4 | Brown-Conrady `(k1, k2, p1, p2)`; equidistant `(k1, k2, k3, k4)` |
 | `Distortion2` | Vector4 | Brown-Conrady `(k3, k4, k5, k6)` |
+| `LensLimit` | Scalar | Where the lens model stops (`GetLensLimit`): equidistant θ, Brown-Conrady r² (0 = no limit) |
 
 ### Lens models
 
@@ -187,10 +188,11 @@ A camera is projected through the lens model its stream says it has: in the meta
 |---|---|---|
 | none, `pinhole`, or `plumb_bob` / `rational_polynomial` with every coefficient 0 | `Pinhole` | `f tan θ` from the principal point |
 | `plumb_bob` (k1 k2 p1 p2 k3), `rational_polynomial` (k1 k2 p1 p2 k3 k4 k5 k6), `brown_conrady` | `BrownConrady` | the pinhole point moved by the radial and tangential terms, as OpenCV's `projectPoints` |
-| `equidistant`, `fisheye`, `kannala_brandt` | `Equidistant` | `f θd`, `θd = θ (1 + k1 θ² + k2 θ⁴ + k3 θ⁶ + k4 θ⁸)`, as OpenCV's fisheye model; past 90° too |
+| `equidistant`, `fisheye`, `kannala_brandt` | `Equidistant` | `f θd`, `θd = θ (1 + k1 θ² + k2 θ⁴ + k3 θ⁶ + k4 θ⁸)`: OpenCV's fisheye polynomial, with θ the angle from the optical axis (`atan2(r, z)`), so past 90° too. `cv::fisheye::projectPoints` takes `atan(r / z)`, which folds a ray behind the camera's plane into the front: the two agree in front of the camera |
 
 - **Why it matters.** Pinhole and fisheye part quickly: 45° off axis is `1.0 f` against `0.79 f`, and the edge of a 150° lens (76°) `4.0 f` against `1.3 f`. A fisheye projected as a pinhole puts everything but the middle of its image in the wrong direction.
-- **Where the model stops.** The polynomials are fitted over the lens's field of view and turn back beyond it. A point is projected only where the distorted radius still grows with the undistorted one, so the world far outside the view is not drawn onto the image a second time.
+- **Where the model stops.** The polynomials are fitted over the lens's field of view and turn back beyond it, and can rise again further out, which would draw the world far outside the view onto the image a second time. `URammsCameraProjectorComponent::GetLensLimit` finds each lens's first turn once (for Brown-Conrady also any pole of the rational term), and the shader projects nothing beyond it (`LensLimit`).
+- **A lens that changes** while the stream runs (new intrinsics, model or size, which the bridge re-registers in place) reaches the stream's projector with its next frame (`RefreshCalibration`).
 - **An unknown model** is projected as a pinhole, with a warning in `LogRammsStreamBridge`.
 - **A colour stream without intrinsics** borrows its depth stream's as a pinhole (*Calibration from the depth stream*, below).
 - **Pinhole only, still:** the 3D depth view's colour (`RammsPGM.ush`), the point cloud and the depth sheet sample the colour image through a pinhole. Their cameras (RealSense) are pinhole ones.

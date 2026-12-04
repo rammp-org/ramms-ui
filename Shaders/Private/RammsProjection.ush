@@ -28,9 +28,9 @@
 //      #include "/RammsUI/Private/RammsProjection.ush"
 //      return Ramms_ProjectCameraFromWorldModel(WorldPos, CameraWorldPos,
 //          CameraForward, CameraRight, CameraUp,
-//          Intrinsics, ImageSize, FadeWidth, CameraModel, Distortion, Distortion2);
-//    with three more inputs: CameraModel (float, a Scalar Parameter) and Distortion,
-//    Distortion2 (float4, Vector Parameters, RGBA) -- see "Lens models" below.
+//          Intrinsics, ImageSize, FadeWidth, CameraModel, Distortion, Distortion2, LensLimit);
+//    with four more inputs: CameraModel and LensLimit (float, Scalar Parameters) and
+//    Distortion, Distortion2 (float4, Vector Parameters, RGBA) -- see "Lens models" below.
 //    (Ramms_ProjectCameraFromWorld, without them, is the pinhole alone.)
 // 5. Split output:
 //      .rg → TextureSample (CameraTexture param) UV → Emissive Color
@@ -167,16 +167,21 @@ float3 Ramms_ProjectCameraFromWorld(
 //      p (1 + k1 r2 + k2 r2^2 + k3 r2^3) / (1 + k4 r2 + k5 r2^2 + k6 r2^3)
 //        + (2 p1 px py + p2 (r2 + 2 px^2),  p1 (r2 + 2 py^2) + 2 p2 px py)
 //      Distortion = (k1, k2, p1, p2), Distortion2 = (k3, k4, k5, k6)
-//   2  equidistant fisheye (ROS equidistant, OpenCV fisheye): a ray theta off
-//      the optical axis lands f theta_d from the principal point, not f tan(theta):
+//   2  equidistant fisheye (ROS equidistant): a ray theta off the optical axis
+//      lands f theta_d from the principal point, not f tan(theta):
 //      theta_d = theta (1 + k1 theta^2 + k2 theta^4 + k3 theta^6 + k4 theta^8)
-//      Distortion = (k1, k2, k3, k4). Sees past 90 degrees, so a point beside or
-//      behind the camera's plane can still be in the image.
+//      Distortion = (k1, k2, k3, k4). The polynomial is OpenCV's fisheye one, but
+//      theta here is the angle from the optical axis, atan2(r, z), so a lens that
+//      sees past 90 degrees is drawn there too. (cv::fisheye::projectPoints takes
+//      atan(r / z), which folds a ray behind the camera's plane into the front.)
 //
 // The polynomials are fitted only over the lens's field of view and turn back
 // beyond it, which would put the world far outside the view onto the image a
-// second time. A point is seen only where the distorted radius still grows with
-// the undistorted one; the image bounds do the rest.
+// second time -- and can rise again further out. LensLimit stops a model at its
+// FIRST turn (and, for Brown-Conrady, before any pole of its denominator): the
+// largest theta (equidistant) or r^2 = (x/z)^2 + (y/z)^2 (Brown-Conrady) it is
+// used for, worked out once per lens by URammsCameraProjectorComponent. 0 means
+// no limit. The image bounds do the rest.
 
 #define RAMMS_CAMERA_PINHOLE 0
 #define RAMMS_CAMERA_BROWN_CONRADY 1
@@ -189,6 +194,7 @@ float2 Ramms_DistortedNormalized(
 	float     CameraModel,
 	float4    Distortion,
 	float4    Distortion2,
+	float     LensLimit,
 	out float Valid)
 {
 	float  Depth = CameraLocalPos.x;
@@ -202,8 +208,7 @@ float2 Ramms_DistortedNormalized(
 		float T2 = Theta * Theta;
 		float4 K = Distortion;
 		float ThetaD = Theta * (1.0f + T2 * (K.x + T2 * (K.y + T2 * (K.z + T2 * K.w))));
-		float Slope = 1.0f + T2 * (3.0f * K.x + T2 * (5.0f * K.y + T2 * (7.0f * K.z + T2 * 9.0f * K.w))); // d(theta_d)/d(theta)
-		if (Slope <= 0.0f || Theta > 3.1f)
+		if ((LensLimit > 0.0f && Theta >= LensLimit) || Theta > 3.1f)
 		{
 			Valid = 0.0f;
 		}
@@ -223,16 +228,14 @@ float2 Ramms_DistortedNormalized(
 	}
 
 	float R2 = dot(P, P);
+	if (LensLimit > 0.0f && R2 >= LensLimit)
+	{
+		Valid = 0.0f;
+		return float2(0.0f, 0.0f);
+	}
 	float4 A = Distortion;  // k1 k2 p1 p2
 	float4 B = Distortion2; // k3 k4 k5 k6
 	float Radial = (1.0f + R2 * (A.x + R2 * (A.y + R2 * B.x))) / (1.0f + R2 * (B.y + R2 * (B.z + R2 * B.w)));
-	// Past the turn of the radial polynomial: r * Radial(r) must still grow with r.
-	float R2b = R2 * 1.0201f; // r * 1.01
-	float RadialB = (1.0f + R2b * (A.x + R2b * (A.y + R2b * B.x))) / (1.0f + R2b * (B.y + R2b * (B.z + R2b * B.w)));
-	if (1.01f * RadialB <= Radial)
-	{
-		Valid = 0.0f;
-	}
 	float2 Tangential = float2(
 		2.0f * A.z * P.x * P.y + A.w * (R2 + 2.0f * P.x * P.x),
 		A.z * (R2 + 2.0f * P.y * P.y) + 2.0f * A.w * P.x * P.y);
@@ -248,10 +251,11 @@ float3 Ramms_ProjectCameraUVModel(
 	float  FadeWidth,
 	float  CameraModel,
 	float4 Distortion,
-	float4 Distortion2)
+	float4 Distortion2,
+	float  LensLimit)
 {
 	float  Valid;
-	float2 N = Ramms_DistortedNormalized(CameraLocalPos, CameraModel, Distortion, Distortion2, Valid);
+	float2 N = Ramms_DistortedNormalized(CameraLocalPos, CameraModel, Distortion, Distortion2, LensLimit, Valid);
 	if (Valid < 0.5f)
 		return float3(0.5f, 0.5f, 0.0f);
 
@@ -282,8 +286,9 @@ float3 Ramms_ProjectCameraFromWorldModel(
 	float  FadeWidth,
 	float  CameraModel,
 	float4 Distortion,
-	float4 Distortion2)
+	float4 Distortion2,
+	float  LensLimit)
 {
 	float3 LocalPos = Ramms_WorldToCameraLocal(WorldPos, CameraWorldPos, CameraForward, CameraRight, CameraUp);
-	return Ramms_ProjectCameraUVModel(LocalPos, Intrinsics, ImageSize, FadeWidth, CameraModel, Distortion, Distortion2);
+	return Ramms_ProjectCameraUVModel(LocalPos, Intrinsics, ImageSize, FadeWidth, CameraModel, Distortion, Distortion2, LensLimit);
 }
