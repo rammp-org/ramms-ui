@@ -23,6 +23,9 @@ class UTextureRenderTarget2D;
  * The component creates a UDecalComponent internally and drives a projection
  * material with the camera's intrinsic parameters.
  *
+ * The image is projected through the camera's lens model (CameraModel, Distortion: a
+ * pinhole, Brown-Conrady distortion or an equidistant fisheye), from the stream's metadata.
+ *
  * The projection material should include RammsProjection.ush and expose these
  * material parameters:
  *   - CameraTexture  (Texture)    — the camera image
@@ -34,6 +37,9 @@ class UTextureRenderTarget2D;
  *   - CameraUp       (Vector)     — camera up axis (world space)
  *   - FadeWidth      (Scalar)     — edge fade [0..0.5]
  *   - TargetStencil  (Scalar)     — stencil value for surface masking
+ *   - CameraModel    (Scalar)     — ERammsCameraModel: 0 pinhole, 1 Brown-Conrady, 2 equidistant
+ *   - Distortion     (Vector)     — Brown-Conrady (k1, k2, p1, p2); equidistant (k1, k2, k3, k4)
+ *   - Distortion2    (Vector)     — Brown-Conrady (k3, k4, k5, k6)
  */
 UCLASS(ClassGroup = (Ramms), meta = (BlueprintSpawnableComponent))
 class RAMMSUI_API URammsCameraProjectorComponent : public USceneComponent
@@ -72,6 +78,17 @@ public:
 	/** Image height in pixels */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Projection|Intrinsics", meta = (ClampMin = "1", UIMin = "1"))
 	int32 ImageHeight = 480;
+
+	/** The lens model the intrinsics are for (the stream's metadata intrinsics "distortion_model"). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Projection|Intrinsics")
+	ERammsCameraModel CameraModel = ERammsCameraModel::Pinhole;
+
+	/**
+	 * The lens model's coefficients in ROS order (the metadata intrinsics "d"): Brown-Conrady
+	 * k1 k2 p1 p2 k3 [k4 k5 k6], equidistant k1 k2 k3 k4. Missing ones are zero.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Projection|Intrinsics")
+	TArray<float> Distortion;
 
 	/** Edge fade width in normalized UV space (0 = hard, 0.1 = 10% fade) */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Projection", meta = (ClampMin = "0.0", ClampMax = "0.5"))
