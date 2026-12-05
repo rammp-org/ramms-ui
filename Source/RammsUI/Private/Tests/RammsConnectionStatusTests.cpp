@@ -60,7 +60,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRammsUIStreamRow, "Ramms.UI.Connections.UIStre
 bool FRammsUIStreamRow::RunTest(const FString& Parameters)
 {
 	using namespace RammsConnectionStatusTests;
-	const FString Device = TEXT("172.16.204.30");
+	const TArray<FString> Device = { FString(TEXT("172.16.204.30")) };
 
 	// Watched: active, with the address to open, each viewer and what it is doing, and the video.
 	FUIStreamStatus Status;
@@ -110,8 +110,13 @@ bool FRammsUIStreamRow::RunTest(const FString& Parameters)
 	Row = DescribeUIStream(EUIStreamProbe::BadAnswer, None, 8080, Device);
 	TestTrue(TEXT("something else on the port: an error"), Row.State == EState::Error);
 
+	// Several addresses (a Docker bridge's before the LAN's): every one is offered.
+	Row = DescribeUIStream(EUIStreamProbe::Running, Idle, 8080, TArray<FString>{ FString(TEXT("172.17.0.1")), FString(TEXT("172.16.204.30")) });
+	TestTrue(TEXT("several addresses: each offered"), Row.Detail.ToString().Contains(
+		TEXT("Open http://172.17.0.1:8080/?key=<its key> or http://172.16.204.30:8080/?key=<its key>")));
+
 	// No network address: still says where (this device), not an empty host.
-	Row = DescribeUIStream(EUIStreamProbe::Running, Idle, 8080, FString());
+	Row = DescribeUIStream(EUIStreamProbe::Running, Idle, 8080, TArray<FString>());
 	TestTrue(TEXT("no address"), Row.Detail.ToString().Contains(TEXT("http://<this device>:8080/")));
 	return true;
 }

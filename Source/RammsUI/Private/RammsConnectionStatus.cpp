@@ -627,9 +627,14 @@ namespace RammsConnectionStatus
 			}
 		}
 
-		/** This device's first IPv4 address other than loopback and link-local, for the address to open. */
-		FString FirstLanAddress()
+		/**
+		 * This device's IPv4 addresses other than loopback and link-local, for the address to open: all
+		 * of them, as the IP address row above shows them, since the one phones can reach is not
+		 * necessarily the first (a Docker bridge's can come before the LAN's).
+		 */
+		TArray<FString> LanAddresses()
 		{
+			TArray<FString> Found;
 			if (ISocketSubsystem* Sockets = ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM))
 			{
 				TArray<TSharedPtr<FInternetAddr>> Addresses;
@@ -644,12 +649,12 @@ namespace RammsConnectionStatus
 						const FString Text = Address->ToString(false);
 						if (!Text.StartsWith(TEXT("127.")) && !Text.StartsWith(TEXT("169.254.")) && !Text.Equals(TEXT("0.0.0.0")))
 						{
-							return Text;
+							Found.AddUnique(Text);
 						}
 					}
 				}
 			}
-			return FString();
+			return Found;
 		}
 
 		void DescribeUIStreamNow(TArray<FRow>& Rows, double Now)
@@ -658,7 +663,7 @@ namespace RammsConnectionStatus
 			const FUIStreamPoll& P = UIStreamPoll();
 			// An answer from before a long gap (the panel closed meanwhile) says nothing about now.
 			const bool			 bFresh = P.AnsweredAt > 0.0 && Now - P.AnsweredAt <= 5.0;
-			Rows.Add(DescribeUIStream(bFresh ? P.Probe : EUIStreamProbe::Unknown, P.Status, P.Port, FirstLanAddress()));
+			Rows.Add(DescribeUIStream(bFresh ? P.Probe : EUIStreamProbe::Unknown, P.Status, P.Port, LanAddresses()));
 		}
 
 		const TCHAR* StateWord(EState State)
@@ -795,7 +800,7 @@ namespace RammsConnectionStatus
 		return bStreamerPolicy && (bOldNotFound || bOldNeedsKey) ? EUIStreamProbe::NoStatus : EUIStreamProbe::BadAnswer;
 	}
 
-	FRow DescribeUIStream(EUIStreamProbe Probe, const FUIStreamStatus& Status, int32 Port, const FString& DeviceAddress)
+	FRow DescribeUIStream(EUIStreamProbe Probe, const FUIStreamStatus& Status, int32 Port, const TArray<FString>& DeviceAddresses)
 	{
 		FRow Row;
 		Row.Title = LOCTEXT("UIStreamTitle", "UI stream (browsers)");
@@ -834,11 +839,18 @@ namespace RammsConnectionStatus
 
 		// Running: where to open it, what it sends, and who is watching.
 		const int32	  ShownPort = Status.Port > 0 ? Status.Port : Port;
-		const FString Address = DeviceAddress.IsEmpty() ? FString(TEXT("<this device>")) : DeviceAddress;
-		const FText	  Url = FText::FromString(FString::Printf(TEXT("http://%s:%d/"), *Address, ShownPort));
-		const FText	  Open = Status.bKeyRequired
-			  ? FText::Format(LOCTEXT("UIStreamOpenKey", "Open {0}?key=<its key>"), Url)
-			  : FText::Format(LOCTEXT("UIStreamOpen", "Open {0}"), Url);
+		// One address to open for each of the device's addresses ("or" between them): which one a phone
+		// reaches depends on the network it is on.
+		TArray<FString> Urls;
+		for (const FString& Address : DeviceAddresses)
+		{
+			Urls.Add(FString::Printf(TEXT("http://%s:%d/%s"), *Address, ShownPort, Status.bKeyRequired ? TEXT("?key=<its key>") : TEXT("")));
+		}
+		if (Urls.IsEmpty())
+		{
+			Urls.Add(FString::Printf(TEXT("http://<this device>:%d/%s"), ShownPort, Status.bKeyRequired ? TEXT("?key=<its key>") : TEXT("")));
+		}
+		const FText Open = FText::Format(LOCTEXT("UIStreamOpen", "Open {0}"), FText::FromString(FString::Join(Urls, TEXT(" or "))));
 		FText Video = FText::Format(LOCTEXT("UIStreamVideo", "{0}x{1}, {2} fps, {3}"), FText::AsNumber(Status.Width, &FNumberFormattingOptions::DefaultNoGrouping()),
 			FText::AsNumber(Status.Height, &FNumberFormattingOptions::DefaultNoGrouping()), FText::AsNumber(Status.Fps), FText::FromString(Status.Encoder));
 		if (Status.bHardwareEncoder)

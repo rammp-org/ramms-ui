@@ -102,6 +102,10 @@ namespace RammsConnectionStatus
 	 */
 	EUIStreamProbe ClassifyUIStreamAnswer(int32 Code, const FString& Body, const FString& ContentSecurityPolicy, FUIStreamStatus& OutStatus);
 
-	/** The UI stream row for what the probe found. DeviceAddress: what to put in the address to open. */
-	FRow DescribeUIStream(EUIStreamProbe Probe, const FUIStreamStatus& Status, int32 Port, const FString& DeviceAddress);
+	/**
+	 * The UI stream row for what the probe found. DeviceAddresses: this device's network addresses, for
+	 * the address to open -- every one of them, since which a phone can reach (the LAN's, not a Docker
+	 * bridge's, say) is not known here.
+	 */
+	FRow DescribeUIStream(EUIStreamProbe Probe, const FUIStreamStatus& Status, int32 Port, const TArray<FString>& DeviceAddresses);
 } // namespace RammsConnectionStatus
