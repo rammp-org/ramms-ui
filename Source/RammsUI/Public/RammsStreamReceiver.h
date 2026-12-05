@@ -43,6 +43,13 @@ public:
 		meta = (EditCondition = "bStartServer", ClampMin = "1"))
 	int32 MaxClients = 8;
 
+	/**
+	 * Spawn a RAMMS Map Mesh in BeginPlay when the level has none, so the robot's 3D map (MESH_BLOCKS
+	 * on channel 200) is drawn when one is sent. It draws nothing until then.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "RAMMS|Streaming")
+	bool bSpawnMapMesh = true;
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "RAMMS|Streaming")
 	TObjectPtr<URammsStreamSinkComponent> StreamSink;
 

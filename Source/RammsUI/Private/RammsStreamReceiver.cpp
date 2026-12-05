@@ -3,11 +3,14 @@
 #include "RammsStreamReceiver.h"
 
 #include "RammsCameraProviderComponent.h"
+#include "RammsMapMesh.h"
 #include "RammsStreamCameraBridge.h"
 #include "RammsStreamingSubsystem.h"
 #include "RammsStreamSinkComponent.h"
 
 #include "Engine/GameInstance.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogRammsStreamReceiver, Log, All);
 
@@ -24,6 +27,14 @@ void ARammsStreamReceiver::BeginPlay()
 {
 	// Components first: the sink binds to the streaming subsystem, the bridge to the sink and the provider.
 	Super::BeginPlay();
+
+	if (bSpawnMapMesh && GetWorld() && !TActorIterator<ARammsMapMesh>(GetWorld()))
+	{
+		FActorSpawnParameters Params;
+		Params.Name = TEXT("RammsMapMesh");
+		Params.NameMode = FActorSpawnParameters::ESpawnActorNameMode::Requested;
+		GetWorld()->SpawnActor<ARammsMapMesh>(ARammsMapMesh::StaticClass(), FTransform::Identity, Params);
+	}
 
 	if (!bStartServer)
 	{

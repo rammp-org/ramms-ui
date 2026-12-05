@@ -1,0 +1,451 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+
+// RammsMapMesh.cpp -- see the header.
+
+#include "RammsMapMesh.h"
+
+#include "Async/Async.h"
+#include "Components/DynamicMeshComponent.h"
+#include "DynamicMesh/DynamicMesh3.h"
+#include "DynamicMesh/DynamicMeshAttributeSet.h"
+#include "Engine/Engine.h"
+#include "Engine/GameInstance.h"
+#include "Engine/World.h"
+#include "Materials/MaterialInterface.h"
+#include "RammsStreamProtocol.h"
+#include "RammsStreamingSubsystem.h"
+#include "UObject/ConstructorHelpers.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogRammsMap, Log, All);
+
+using UE::Geometry::FDynamicMesh3;
+using UE::Geometry::FIndex3i;
+
+ARammsMapMesh::ARammsMapMesh()
+{
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.bStartWithTickEnabled = true;
+
+	Root = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
+	RootComponent = Root;
+	MapRoot = CreateDefaultSubobject<USceneComponent>(TEXT("MapFrame"));
+	MapRoot->SetupAttachment(Root);
+
+	// In /RammsUI/Materials, which the game always cooks.
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> DefaultLook(TEXT("/RammsUI/Materials/M_PGM_VertexColor.M_PGM_VertexColor"));
+	DefaultMaterial = DefaultLook.Object;
+}
+
+// -- Conversion ---------------------------------------------------------------------------------
+
+ARammsMapMesh::FBlock ARammsMapMesh::ConvertBlock(const FRammsMeshBlock& Block)
+{
+	FBlock Out;
+	Out.Index = Block.Index;
+	const int32 N = Block.Positions.Num();
+	Out.Positions.SetNumUninitialized(N);
+	Out.Normals.SetNumUninitialized(N);
+	Out.Colors.SetNumUninitialized(N);
+	for (int32 i = 0; i < N; ++i)
+	{
+		// ROS (metres, y left) to Unreal (cm, y right).
+		const FVector3f& P = Block.Positions[i];
+		Out.Positions[i] = FVector3f(P.X, -P.Y, P.Z) * 100.0f;
+		const FVector3f& Nrm = Block.Normals.IsValidIndex(i) ? Block.Normals[i] : FVector3f::UpVector;
+		Out.Normals[i] = FVector3f(Nrm.X, -Nrm.Y, Nrm.Z);
+		// The mapper's colours are sRGB bytes; vertex colour is linear.
+		const FLinearColor C(Block.Colors.IsValidIndex(i) ? Block.Colors[i] : FColor::White);
+		Out.Colors[i] = FVector4f(C.R, C.G, C.B, 1.0f);
+	}
+	// Flipping y mirrors the mesh, so each triangle's winding is reversed to keep its front the front.
+	Out.Triangles.SetNumUninitialized(Block.Triangles.Num() / 3 * 3);
+	for (int32 t = 0; t + 2 < Block.Triangles.Num(); t += 3)
+	{
+		Out.Triangles[t] = Block.Triangles[t];
+		Out.Triangles[t + 1] = Block.Triangles[t + 2];
+		Out.Triangles[t + 2] = Block.Triangles[t + 1];
+	}
+	return Out;
+}
+
+FIntVector ARammsMapMesh::ChunkOf(const FIntVector& BlockIndex, double BlockSizeMetres, double ChunkSizeCm)
+{
+	// The block's centre, in the map's own (ROS) axes: the grouping only has to be consistent.
+	const FVector3d Centre = (FVector3d(BlockIndex) + FVector3d(0.5)) * BlockSizeMetres * 100.0;
+	const double	Size = FMath::Max(ChunkSizeCm, 1.0);
+	return FIntVector(FMath::FloorToInt32(Centre.X / Size), FMath::FloorToInt32(Centre.Y / Size), FMath::FloorToInt32(Centre.Z / Size));
+}
+
+FTransform ARammsMapMesh::PoseToUnreal(const FVector3d& Position, const FQuat4d& Orientation)
+{
+	// Mirroring y turns a rotation about axis (x, y, z) into one about (-x, y, -z) by the same angle.
+	FQuat Rotation(-Orientation.X, Orientation.Y, -Orientation.Z, Orientation.W);
+	Rotation.Normalize();
+	return FTransform(Rotation, FVector(Position.X, -Position.Y, Position.Z) * 100.0);
+}
+
+void ARammsMapMesh::BuildChunk(const TArray<TSharedPtr<const FBlock>>& Blocks, FDynamicMesh3& Mesh)
+{
+	Mesh = FDynamicMesh3();
+	Mesh.EnableAttributes();
+	Mesh.Attributes()->EnablePrimaryColors();
+	UE::Geometry::FDynamicMeshColorOverlay*	 Colors = Mesh.Attributes()->PrimaryColors();
+	UE::Geometry::FDynamicMeshNormalOverlay* Normals = Mesh.Attributes()->PrimaryNormals();
+
+	TArray<int32> Vid, Eid;
+	for (const TSharedPtr<const FBlock>& Block : Blocks)
+	{
+		if (!Block.IsValid() || Block->IsRemoval())
+		{
+			continue;
+		}
+		const int32 N = Block->Positions.Num();
+		Vid.SetNumUninitialized(N, EAllowShrinking::No);
+		Eid.SetNumUninitialized(N, EAllowShrinking::No);
+		for (int32 i = 0; i < N; ++i)
+		{
+			Vid[i] = Mesh.AppendVertex(FVector3d(Block->Positions[i]));
+			// One colour and one normal per vertex, appended together, so they share an element id.
+			Eid[i] = Colors->AppendElement(Block->Colors[i]);
+			Normals->AppendElement(Block->Normals[i]);
+		}
+		auto AddTriangle = [&](int32 A, int32 B, int32 C, const FIndex3i& Elements) {
+			const int32 T = Mesh.AppendTriangle(A, B, C);
+			if (T >= 0)
+			{
+				Colors->SetTriangle(T, Elements);
+				Normals->SetTriangle(T, Elements);
+			}
+			return T;
+		};
+		for (int32 t = 0; t + 2 < Block->Triangles.Num(); t += 3)
+		{
+			const int32 a = Block->Triangles[t], b = Block->Triangles[t + 1], c = Block->Triangles[t + 2];
+			if (a == b || b == c || a == c)
+			{
+				continue; // degenerate
+			}
+			const FIndex3i Elements(Eid[a], Eid[b], Eid[c]);
+			if (AddTriangle(Vid[a], Vid[b], Vid[c], Elements) == FDynamicMesh3::NonManifoldID)
+			{
+				// An edge already shared by two triangles (marching cubes makes a few): give this one its
+				// own corners rather than leave a hole.
+				const int32 A = Mesh.AppendVertex(Mesh.GetVertex(Vid[a]));
+				const int32 B = Mesh.AppendVertex(Mesh.GetVertex(Vid[b]));
+				const int32 C = Mesh.AppendVertex(Mesh.GetVertex(Vid[c]));
+				AddTriangle(A, B, C, Elements);
+			}
+		}
+	}
+}
+
+// -- Life ---------------------------------------------------------------------------------------
+
+void ARammsMapMesh::BeginPlay()
+{
+	Super::BeginPlay();
+	UGameInstance*			  GameInstance = GetGameInstance();
+	URammsStreamingSubsystem* Streaming = GameInstance ? GameInstance->GetSubsystem<URammsStreamingSubsystem>() : nullptr;
+	if (!Streaming)
+	{
+		SetStatus(TEXT("no RammsStreaming subsystem: no map can arrive"));
+		return;
+	}
+	MessageHandle = Streaming->OnNativeMessageReceived.AddUObject(this, &ARammsMapMesh::HandleMessage);
+	UE_LOG(LogRammsMap, Log, TEXT("%s: map layer '%s' on channel %d"), *GetName(), *Layer, Channel);
+}
+
+void ARammsMapMesh::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	UGameInstance* GameInstance = GetGameInstance();
+	if (URammsStreamingSubsystem* Streaming = GameInstance ? GameInstance->GetSubsystem<URammsStreamingSubsystem>() : nullptr)
+	{
+		Streaming->OnNativeMessageReceived.Remove(MessageHandle);
+	}
+	MessageHandle.Reset();
+	// The workers hold copies only, never this actor: their results are dropped.
+	Pending.Reset();
+	Builds.Reset();
+	Super::EndPlay(EndPlayReason);
+}
+
+void ARammsMapMesh::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+
+	// Apply decoded updates in the order they came, stopping at the first still being decoded.
+	int32 Done = 0;
+	while (Done < Pending.Num() && Pending[Done].IsReady())
+	{
+		if (TSharedPtr<FUpdate> Update = Pending[Done].Get())
+		{
+			ApplyUpdate(*Update);
+		}
+		++Done;
+	}
+	if (Done > 0)
+	{
+		Pending.RemoveAt(0, Done);
+	}
+
+	FinishBuilds();
+	StartBuilds();
+}
+
+// -- Messages -----------------------------------------------------------------------------------
+
+void ARammsMapMesh::HandleMessage(int32 ConnectionId, const FRammsStreamMessage& Message)
+{
+	if (Message.Header.ChannelID != Channel)
+	{
+		return;
+	}
+	if (Message.Header.MessageType == ERammsStreamMessageType::MetadataOnly)
+	{
+		FRammsMapPose Pose;
+		if (RammsMeshBlocks::ParsePose(Message, Pose) && (Layer.IsEmpty() || Pose.Layer == Layer))
+		{
+			ApplyPose(Pose);
+		}
+		return;
+	}
+	if (Message.Header.MessageType != ERammsStreamMessageType::MeshBlocks)
+	{
+		return;
+	}
+	// Decode and convert on a worker, from a copy: the message is only lent for this call.
+	TSharedRef<FRammsStreamMessage> Copy = MakeShared<FRammsStreamMessage>(Message);
+	Pending.Add(Async(EAsyncExecution::ThreadPool, [Copy]() -> TSharedPtr<FUpdate> {
+		TSharedPtr<FUpdate>		Update = MakeShared<FUpdate>();
+		TArray<FRammsMeshBlock> Decoded;
+		if (RammsMeshBlocks::Decode(*Copy, Update->Info, Decoded, Update->Error))
+		{
+			Update->Blocks.Reserve(Decoded.Num());
+			for (const FRammsMeshBlock& Block : Decoded)
+			{
+				Update->Blocks.Add(MakeShared<const FBlock>(ConvertBlock(Block)));
+			}
+		}
+		return Update;
+	}));
+}
+
+void ARammsMapMesh::ApplyUpdate(FUpdate& Update)
+{
+	if (!Update.Error.IsEmpty())
+	{
+		SetStatus(FString::Printf(TEXT("a map message was refused: %s"), *Update.Error));
+		return;
+	}
+	const FRammsMeshBlocksInfo& Info = Update.Info;
+	if (!Layer.IsEmpty() && Info.Layer != Layer)
+	{
+		return;
+	}
+	if (bHaveEpoch && Info.Epoch != Epoch)
+	{
+		ClearMap(TEXT("the mapper restarted (new epoch)"));
+	}
+	else if (BlockSize > 0.0f && !FMath::IsNearlyEqual(BlockSize, static_cast<float>(Info.BlockSize)))
+	{
+		ClearMap(TEXT("the block size changed"));
+	}
+	else if (Info.bClear && BlockCount > 0)
+	{
+		ClearMap(TEXT("the sender cleared it"));
+	}
+	bHaveEpoch = true;
+	Epoch = Info.Epoch;
+	BlockSize = static_cast<float>(Info.BlockSize);
+	VoxelSize = static_cast<float>(Info.VoxelSize);
+	if (MapFrame != Info.Frame)
+	{
+		MapFrame = Info.Frame;
+		UE_LOG(LogRammsMap, Log, TEXT("%s: map frame '%s', blocks of %.2f m, voxels of %.3f m, from '%s'"), *GetName(), *MapFrame,
+			BlockSize, VoxelSize, *Info.Source);
+	}
+
+	const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+	for (const TSharedPtr<const FBlock>& Block : Update.Blocks)
+	{
+		const FIntVector ChunkIndex = ChunkOf(Block->Index, Info.BlockSize, ChunkSize);
+		FChunk&			 Chunk = Chunks.FindOrAdd(ChunkIndex);
+		if (Block->IsRemoval())
+		{
+			if (Chunk.Blocks.Remove(Block->Index) > 0)
+			{
+				--BlockCount;
+			}
+		}
+		else
+		{
+			if (!Chunk.Blocks.Contains(Block->Index))
+			{
+				++BlockCount;
+			}
+			Chunk.Blocks.Add(Block->Index, Block);
+		}
+		Chunk.bDirty = true;
+		Chunk.LastChange = Now;
+	}
+	++MessageCount;
+	SetStatus(FString());
+}
+
+void ARammsMapMesh::ApplyPose(const FRammsMapPose& Pose)
+{
+	if (!bFollowPose)
+	{
+		return;
+	}
+	// The robot's pose in the map; the world is the robot's, so the map moves by its inverse.
+	MapRoot->SetRelativeTransform(PoseToUnreal(Pose.Position, Pose.Orientation).Inverse());
+	if (!bHavePose)
+	{
+		bHavePose = true;
+		UE_LOG(LogRammsMap, Log, TEXT("%s: first pose: '%s' at %s in '%s'"), *GetName(), *Pose.ChildFrame, *Pose.Position.ToCompactString(), *Pose.Frame);
+	}
+}
+
+void ARammsMapMesh::ClearMap(const TCHAR* Why)
+{
+	UE_LOG(LogRammsMap, Log, TEXT("%s: map cleared: %s (%d blocks, %d chunks)"), *GetName(), Why, BlockCount, ChunkCount);
+	for (const TPair<FIntVector, TObjectPtr<UDynamicMeshComponent>>& Pair : ChunkComponents)
+	{
+		if (Pair.Value)
+		{
+			Pair.Value->DestroyComponent();
+		}
+	}
+	ChunkComponents.Reset();
+	Chunks.Reset();
+	++Generation; // builds still running belong to the map just cleared
+	BlockCount = 0;
+	ChunkCount = 0;
+	TriangleCount = 0;
+}
+
+// -- Chunks -------------------------------------------------------------------------------------
+
+void ARammsMapMesh::StartBuilds()
+{
+	TArray<FIntVector> Emptied;
+	for (TPair<FIntVector, FChunk>& Pair : Chunks)
+	{
+		if (Builds.Num() >= MaxBuildsInFlight)
+		{
+			break;
+		}
+		FChunk& Chunk = Pair.Value;
+		if (!Chunk.bDirty || Chunk.bBuilding)
+		{
+			continue;
+		}
+		Chunk.bDirty = false;
+		if (Chunk.Blocks.Num() == 0)
+		{
+			Emptied.Add(Pair.Key);
+			continue;
+		}
+		TArray<TSharedPtr<const FBlock>> Blocks;
+		Chunk.Blocks.GenerateValueArray(Blocks);
+		Chunk.bBuilding = true;
+		FBuild& Build = Builds.AddDefaulted_GetRef();
+		Build.Chunk = Pair.Key;
+		Build.Generation = Generation;
+		Build.Mesh = Async(EAsyncExecution::ThreadPool, [Blocks = MoveTemp(Blocks)]() -> TSharedPtr<FDynamicMesh3> {
+			TSharedPtr<FDynamicMesh3> Mesh = MakeShared<FDynamicMesh3>();
+			BuildChunk(Blocks, *Mesh);
+			return Mesh;
+		});
+	}
+	for (const FIntVector& Key : Emptied)
+	{
+		if (TObjectPtr<UDynamicMeshComponent>* Component = ChunkComponents.Find(Key))
+		{
+			TriangleCount -= Chunks[Key].Triangles;
+			if (*Component)
+			{
+				(*Component)->DestroyComponent();
+			}
+			ChunkComponents.Remove(Key);
+		}
+		Chunks.Remove(Key);
+	}
+	ChunkCount = ChunkComponents.Num();
+}
+
+void ARammsMapMesh::FinishBuilds()
+{
+	for (int32 i = Builds.Num() - 1; i >= 0; --i)
+	{
+		if (!Builds[i].Mesh.IsReady())
+		{
+			continue;
+		}
+		FBuild Build = MoveTemp(Builds[i]);
+		Builds.RemoveAt(i);
+		FChunk* Chunk = Build.Generation == Generation ? Chunks.Find(Build.Chunk) : nullptr;
+		if (!Chunk)
+		{
+			continue; // cleared, or emptied, while it was built
+		}
+		Chunk->bBuilding = false;
+		TSharedPtr<FDynamicMesh3> Mesh = Build.Mesh.Get();
+		if (!Mesh.IsValid())
+		{
+			continue;
+		}
+		TObjectPtr<UDynamicMeshComponent>& Component = ChunkComponents.FindOrAdd(Build.Chunk);
+		if (!Component)
+		{
+			Component = MakeChunkComponent(Build.Chunk);
+		}
+		TriangleCount += Mesh->TriangleCount() - Chunk->Triangles;
+		Chunk->Triangles = Mesh->TriangleCount();
+		Component->SetMesh(MoveTemp(*Mesh));
+	}
+	ChunkCount = ChunkComponents.Num();
+}
+
+UDynamicMeshComponent* ARammsMapMesh::MakeChunkComponent(const FIntVector& Chunk)
+{
+	const FName			   Name = *FString::Printf(TEXT("Chunk_%d_%d_%d"), Chunk.X, Chunk.Y, Chunk.Z);
+	UDynamicMeshComponent* Component = NewObject<UDynamicMeshComponent>(this, Name);
+	Component->SetupAttachment(MapRoot);
+	// Taps go through to the world: URammsWorldTapLayer traces the visibility channel.
+	Component->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Component->SetCollisionResponseToAllChannels(ECR_Ignore);
+	Component->SetGenerateOverlapEvents(false);
+	// The camera projection's decal must not paint the camera image over the map.
+	Component->SetReceivesDecals(false);
+	Component->SetCastShadow(false);
+	// Never the component's own vertex colour override: its class-wide material is set only by the
+	// editor's modelling tools, and is null in a game (see ARammsDepthSheet::ApplyLook).
+	Component->SetColorOverrideMode(EDynamicMeshComponentColorOverrideMode::None);
+	Component->SetTwoSided(bTwoSided);
+	Component->SetShadowsEnabled(false);
+	UMaterialInterface* Look = Material ? Material.Get() : DefaultMaterial.Get();
+	if (!Look && GEngine)
+	{
+		Look = GEngine->VertexColorMaterial;
+	}
+	Component->SetMaterial(0, Look);
+	Component->RegisterComponent();
+	return Component;
+}
+
+double ARammsMapMesh::GetChunkLastChange(const FIntVector& Chunk) const
+{
+	const FChunk* Found = Chunks.Find(Chunk);
+	return Found ? Found->LastChange : -1.0;
+}
+
+void ARammsMapMesh::SetStatus(const FString& NewStatus)
+{
+	if (Status != NewStatus && !NewStatus.IsEmpty())
+	{
+		UE_LOG(LogRammsMap, Warning, TEXT("%s: %s"), *GetName(), *NewStatus);
+	}
+	Status = NewStatus;
+}
