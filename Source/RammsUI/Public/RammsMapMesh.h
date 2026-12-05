@@ -86,9 +86,12 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "RAMMS|Map")
 	TObjectPtr<UMaterialInterface> Material;
 
-	/** Draw the back of each triangle too. Off: a wall seen from outside the room is not drawn. */
+	/**
+	 * Draw both sides of every triangle. On by default: the map is open (a wall is one sheet, seen from
+	 * whichever side the view orbits to). Off: only the side facing where the camera saw it from.
+	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "RAMMS|Map")
-	bool bTwoSided = false;
+	bool bTwoSided = true;
 
 	// -- What it has -------------------------------------------------------------
 
