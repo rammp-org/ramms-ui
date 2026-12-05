@@ -94,6 +94,14 @@ namespace RammsConnectionStatus
 	/** Read a /status body; false if it is not one. */
 	bool ParseUIStreamStatus(const FString& Json, FUIStreamStatus& Out);
 
+	/**
+	 * What an HTTP answer to GET /status was. Running (OutStatus filled) for a streamer's status.
+	 * NoStatus only when the answer is a streamer's own, from before /status: its 404 ("not found") or,
+	 * started with --key, its 403 asking for the key, sent with its "frame-ancestors 'none'" policy.
+	 * Anything else (another program on the port) is BadAnswer.
+	 */
+	EUIStreamProbe ClassifyUIStreamAnswer(int32 Code, const FString& Body, const FString& ContentSecurityPolicy, FUIStreamStatus& OutStatus);
+
 	/** The UI stream row for what the probe found. DeviceAddress: what to put in the address to open. */
 	FRow DescribeUIStream(EUIStreamProbe Probe, const FUIStreamStatus& Status, int32 Port, const FString& DeviceAddress);
 } // namespace RammsConnectionStatus

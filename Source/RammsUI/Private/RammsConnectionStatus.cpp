@@ -562,6 +562,8 @@ namespace RammsConnectionStatus
 			double			AnsweredAt = 0.0; // 0: no answer yet
 			EUIStreamProbe	Probe = EUIStreamProbe::Unknown;
 			FUIStreamStatus Status;
+			/** The request in flight, so Shutdown can unbind and cancel it: its callback is this module's code. */
+			TSharedPtr<IHttpRequest, ESPMode::ThreadSafe> Request;
 		};
 
 		FUIStreamPoll& UIStreamPoll()
@@ -574,6 +576,7 @@ namespace RammsConnectionStatus
 		{
 			FUIStreamPoll& P = UIStreamPoll();
 			P.bAsking = false;
+			P.Request.Reset();
 			if (Port != P.Port)
 			{
 				return; // asked of a port no longer looked at
@@ -584,21 +587,12 @@ namespace RammsConnectionStatus
 				P.Probe = EUIStreamProbe::NotRunning;
 				return;
 			}
-			const int32		Code = Response->GetResponseCode();
 			FUIStreamStatus Status;
-			if (Code == 200 && ParseUIStreamStatus(Response->GetContentAsString(), Status))
+			P.Probe = ClassifyUIStreamAnswer(Response->GetResponseCode(), Response->GetContentAsString(),
+				Response->GetHeader(TEXT("Content-Security-Policy")), Status);
+			if (P.Probe == EUIStreamProbe::Running)
 			{
-				P.Probe = EUIStreamProbe::Running;
 				P.Status = MoveTemp(Status);
-			}
-			else if (Code == 404 || Code == 403)
-			{
-				// A streamer from before /status: 404, or 403 when it was started with --key.
-				P.Probe = EUIStreamProbe::NoStatus;
-			}
-			else
-			{
-				P.Probe = EUIStreamProbe::BadAnswer;
 			}
 		}
 
@@ -623,9 +617,11 @@ namespace RammsConnectionStatus
 			Request->OnProcessRequestComplete().BindStatic(&OnUIStreamAnswer, Port);
 			P.bAsking = true;
 			P.AskedAt = Now;
+			P.Request = Request;
 			if (!Request->ProcessRequest())
 			{
 				P.bAsking = false;
+				P.Request.Reset();
 				P.Probe = EUIStreamProbe::NotRunning;
 				P.AnsweredAt = Now;
 			}
@@ -708,6 +704,15 @@ namespace RammsConnectionStatus
 		FCoreDelegates::GetOnPostEngineInit().Remove(C.PostEngineInit);
 		FTSTicker::RemoveTicker(Sampler().Ticker);
 		Sampler().Subsystem.Reset();
+		// A /status request still in flight would call back into this module after it is gone.
+		FUIStreamPoll& P = UIStreamPoll();
+		if (P.Request.IsValid())
+		{
+			P.Request->OnProcessRequestComplete().Unbind();
+			P.Request->CancelRequest();
+			P.Request.Reset();
+		}
+		P.bAsking = false;
 		if (!C.bBound)
 		{
 			return;
@@ -774,6 +779,20 @@ namespace RammsConnectionStatus
 			Viewer.Address.RemoveFromStart(TEXT("::ffff:")); // an IPv4 viewer reaching an IPv6 socket
 		}
 		return true;
+	}
+
+	EUIStreamProbe ClassifyUIStreamAnswer(int32 Code, const FString& Body, const FString& ContentSecurityPolicy, FUIStreamStatus& OutStatus)
+	{
+		if (Code == 200 && ParseUIStreamStatus(Body, OutStatus))
+		{
+			return EUIStreamProbe::Running;
+		}
+		// rammpui-stream.sh sends every answer with this policy, and these exact texts before it had
+		// /status; another program's 404 or 403 is not taken for one.
+		const bool bStreamerPolicy = ContentSecurityPolicy.Contains(TEXT("frame-ancestors 'none'"));
+		const bool bOldNotFound = Code == 404 && Body.TrimStartAndEnd() == TEXT("not found");
+		const bool bOldNeedsKey = Code == 403 && Body.StartsWith(TEXT("This stream needs its key"));
+		return bStreamerPolicy && (bOldNotFound || bOldNeedsKey) ? EUIStreamProbe::NoStatus : EUIStreamProbe::BadAnswer;
 	}
 
 	FRow DescribeUIStream(EUIStreamProbe Probe, const FUIStreamStatus& Status, int32 Port, const FString& DeviceAddress)

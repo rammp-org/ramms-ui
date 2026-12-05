@@ -116,4 +116,25 @@ bool FRammsUIStreamRow::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRammsUIStreamClassify, "Ramms.UI.Connections.UIStream.Classify",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FRammsUIStreamClassify::RunTest(const FString& Parameters)
+{
+	using namespace RammsConnectionStatusTests;
+	const FString	Policy = TEXT("frame-ancestors 'none'");
+	FUIStreamStatus Status;
+
+	TestTrue(TEXT("a streamer's status: running"), ClassifyUIStreamAnswer(200, TwoViewers, Policy, Status) == EUIStreamProbe::Running);
+	TestEqual(TEXT("and read"), Status.Viewers.Num(), 2);
+	TestTrue(TEXT("an older streamer's 404: no status"), ClassifyUIStreamAnswer(404, TEXT("not found\n"), Policy, Status) == EUIStreamProbe::NoStatus);
+	TestTrue(TEXT("an older streamer's 403 asking for its key: no status"),
+		ClassifyUIStreamAnswer(403, TEXT("This stream needs its key: open the address with ?key=...\n"), Policy, Status) == EUIStreamProbe::NoStatus);
+	TestTrue(TEXT("another server's 404: something else"), ClassifyUIStreamAnswer(404, TEXT("<html>Not Found</html>"), FString(), Status) == EUIStreamProbe::BadAnswer);
+	TestTrue(TEXT("another server's 403: something else"), ClassifyUIStreamAnswer(403, TEXT("Forbidden"), FString(), Status) == EUIStreamProbe::BadAnswer);
+	TestTrue(TEXT("the streamer's text without its policy: something else"), ClassifyUIStreamAnswer(404, TEXT("not found\n"), FString(), Status) == EUIStreamProbe::BadAnswer);
+	TestTrue(TEXT("a 200 that is not a status: something else"), ClassifyUIStreamAnswer(200, TEXT("<!doctype html>"), Policy, Status) == EUIStreamProbe::BadAnswer);
+	TestTrue(TEXT("a 500: something else"), ClassifyUIStreamAnswer(500, FString(), Policy, Status) == EUIStreamProbe::BadAnswer);
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS
