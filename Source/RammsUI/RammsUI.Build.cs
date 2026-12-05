@@ -54,6 +54,7 @@ public class RammsUI : ModuleRules
 				"Sockets",       // URammsSettingsPanel shows the device's IP addresses
 				"EngineSettings", // UGeneralProjectSettings: the version URammsSettingsPanel shows
 				"HTTPServer",     // FHttpServerRequest: RammsConnectionStatus counts Remote Control's requests
+				"HTTP",           // RammsConnectionStatus asks the UI streamer (rammpui-stream.sh) for its viewers
 				"RemoteControl"   // ARammsBridgeReceiver keeps the presets that bind it loaded (no platform allow list, unlike WebRemoteControl)
 			}
 			);

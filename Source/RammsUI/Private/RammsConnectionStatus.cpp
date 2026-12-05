@@ -3,11 +3,15 @@
 #include "RammsConnectionStatus.h"
 
 #include "Containers/Ticker.h"
+#include "Dom/JsonObject.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
+#include "HttpModule.h"
 #include "HttpServerRequest.h"
+#include "Interfaces/IHttpRequest.h"
+#include "Interfaces/IHttpResponse.h"
 #include "IPAddress.h"
 #include "IWebRemoteControlModule.h"
 #include "Misc/ConfigCacheIni.h"
@@ -15,6 +19,9 @@
 #include "Misc/ScopeLock.h"
 #include "Modules/ModuleManager.h"
 #include "RammsStreamingSubsystem.h"
+#include "Serialization/JsonReader.h"
+#include "Serialization/JsonSerializer.h"
+#include "SocketSubsystem.h"
 
 #define LOCTEXT_NAMESPACE "RammsConnectionStatus"
 
@@ -535,6 +542,130 @@ namespace RammsConnectionStatus
 			Row.Detail = FText::Format(LOCTEXT("StreamDetail", "Port {0}  ·  {1}\n{2}"), Port, Clients(Connected), Frames);
 		}
 
+		// ── The UI streamer (rammpui-stream.sh) ─────────────────────────────────────────────
+
+		TAutoConsoleVariable<int32> CVarUIStreamPort(
+			TEXT("ramms.UIStream.Port"),
+			8080,
+			TEXT("The port rammpui-stream.sh serves on (its --port): where Settings > Connections asks it for its viewers."));
+
+		/**
+		 * The last answer from the streamer's /status. Asked at most once a second, and only while
+		 * something calls Describe (the settings panel while it is open, or ramms.Connections): the
+		 * request and its answer are on the game thread.
+		 */
+		struct FUIStreamPoll
+		{
+			int32			Port = 0;
+			bool			bAsking = false;
+			double			AskedAt = -1.0e9;
+			double			AnsweredAt = 0.0; // 0: no answer yet
+			EUIStreamProbe	Probe = EUIStreamProbe::Unknown;
+			FUIStreamStatus Status;
+			/** The request in flight, so Shutdown can unbind and cancel it: its callback is this module's code. */
+			TSharedPtr<IHttpRequest, ESPMode::ThreadSafe> Request;
+		};
+
+		FUIStreamPoll& UIStreamPoll()
+		{
+			static FUIStreamPoll Instance;
+			return Instance;
+		}
+
+		void OnUIStreamAnswer(FHttpRequestPtr, FHttpResponsePtr Response, bool bConnected, int32 Port)
+		{
+			FUIStreamPoll& P = UIStreamPoll();
+			P.bAsking = false;
+			P.Request.Reset();
+			if (Port != P.Port)
+			{
+				return; // asked of a port no longer looked at
+			}
+			P.AnsweredAt = FPlatformTime::Seconds();
+			if (!bConnected || !Response.IsValid())
+			{
+				P.Probe = EUIStreamProbe::NotRunning;
+				return;
+			}
+			FUIStreamStatus Status;
+			P.Probe = ClassifyUIStreamAnswer(Response->GetResponseCode(), Response->GetContentAsString(),
+				Response->GetHeader(TEXT("Content-Security-Policy")), Status);
+			if (P.Probe == EUIStreamProbe::Running)
+			{
+				P.Status = MoveTemp(Status);
+			}
+		}
+
+		void AskUIStream(double Now)
+		{
+			FUIStreamPoll& P = UIStreamPoll();
+			const int32	   Port = FMath::Clamp(CVarUIStreamPort.GetValueOnGameThread(), 1, 65535);
+			if (Port != P.Port)
+			{
+				P.Port = Port;
+				P.Probe = EUIStreamProbe::Unknown;
+				P.AnsweredAt = 0.0;
+			}
+			if (P.bAsking || Now - P.AskedAt < 1.0)
+			{
+				return;
+			}
+			const TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Request = FHttpModule::Get().CreateRequest();
+			Request->SetURL(FString::Printf(TEXT("http://127.0.0.1:%d/status"), Port));
+			Request->SetVerb(TEXT("GET"));
+			Request->SetTimeout(2.0f);
+			Request->OnProcessRequestComplete().BindStatic(&OnUIStreamAnswer, Port);
+			P.bAsking = true;
+			P.AskedAt = Now;
+			P.Request = Request;
+			if (!Request->ProcessRequest())
+			{
+				P.bAsking = false;
+				P.Request.Reset();
+				P.Probe = EUIStreamProbe::NotRunning;
+				P.AnsweredAt = Now;
+			}
+		}
+
+		/**
+		 * This device's IPv4 addresses other than loopback and link-local, for the address to open: all
+		 * of them, as the IP address row above shows them, since the one phones can reach is not
+		 * necessarily the first (a Docker bridge's can come before the LAN's).
+		 */
+		TArray<FString> LanAddresses()
+		{
+			TArray<FString> Found;
+			if (ISocketSubsystem* Sockets = ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM))
+			{
+				TArray<TSharedPtr<FInternetAddr>> Addresses;
+				if (Sockets->GetLocalAdapterAddresses(Addresses))
+				{
+					for (const TSharedPtr<FInternetAddr>& Address : Addresses)
+					{
+						if (!Address.IsValid() || Address->GetProtocolType() != FNetworkProtocolTypes::IPv4)
+						{
+							continue;
+						}
+						const FString Text = Address->ToString(false);
+						if (!Text.StartsWith(TEXT("127.")) && !Text.StartsWith(TEXT("169.254.")) && !Text.Equals(TEXT("0.0.0.0")))
+						{
+							Found.AddUnique(Text);
+						}
+					}
+				}
+			}
+			return Found;
+		}
+
+		void DescribeUIStreamNow(TArray<FRow>& Rows, double Now)
+		{
+			AskUIStream(Now);
+			const FUIStreamPoll& P = UIStreamPoll();
+			// An answer from before a long gap (the panel closed meanwhile) says nothing about now.
+			const bool			 bFresh = P.AnsweredAt > 0.0 && Now - P.AnsweredAt <= 5.0;
+			Rows.Add(DescribeUIStream(bFresh ? P.Probe : EUIStreamProbe::Unknown, P.Status, P.Port, LanAddresses()));
+		}
+
 		const TCHAR* StateWord(EState State)
 		{
 			switch (State)
@@ -553,7 +684,7 @@ namespace RammsConnectionStatus
 		/** For a device reached over SSH or a log: the same rows the settings panel shows. */
 		FAutoConsoleCommandWithWorldAndArgs ConnectionsCommand(
 			TEXT("ramms.Connections"),
-			TEXT("Log the state of the Remote Control HTTP and WebSocket servers and the RMSS stream server."),
+			TEXT("Log the state of the Remote Control HTTP and WebSocket servers, the RMSS stream server and the UI streamer (run it twice: the UI streamer's row is its answer to the first)."),
 			FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>&, UWorld* World) {
 				for (const FRow& Row : Describe(World))
 				{
@@ -578,6 +709,15 @@ namespace RammsConnectionStatus
 		FCoreDelegates::GetOnPostEngineInit().Remove(C.PostEngineInit);
 		FTSTicker::RemoveTicker(Sampler().Ticker);
 		Sampler().Subsystem.Reset();
+		// A /status request still in flight would call back into this module after it is gone.
+		FUIStreamPoll& P = UIStreamPoll();
+		if (P.Request.IsValid())
+		{
+			P.Request->OnProcessRequestComplete().Unbind();
+			P.Request->CancelRequest();
+			P.Request.Reset();
+		}
+		P.bAsking = false;
 		if (!C.bBound)
 		{
 			return;
@@ -600,7 +740,153 @@ namespace RammsConnectionStatus
 		TArray<FRow> Rows;
 		DescribeRemoteControl(Rows, Now);
 		DescribeStream(Rows, WorldContextObject, Now);
+		DescribeUIStreamNow(Rows, Now);
 		return Rows;
+	}
+
+	bool ParseUIStreamStatus(const FString& Json, FUIStreamStatus& Out)
+	{
+		TSharedPtr<FJsonObject>		   Root;
+		const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(Json);
+		if (!FJsonSerializer::Deserialize(Reader, Root) || !Root.IsValid())
+		{
+			return false;
+		}
+		int32								  Version = 0;
+		const TArray<TSharedPtr<FJsonValue>>* Viewers = nullptr;
+		if (!Root->TryGetNumberField(TEXT("version"), Version) || Version < 1 || !Root->TryGetArrayField(TEXT("viewers"), Viewers))
+		{
+			return false;
+		}
+		Out = FUIStreamStatus();
+		Root->TryGetNumberField(TEXT("port"), Out.Port);
+		Root->TryGetStringField(TEXT("encoder"), Out.Encoder);
+		Root->TryGetBoolField(TEXT("hardware_encoder"), Out.bHardwareEncoder);
+		Root->TryGetNumberField(TEXT("width"), Out.Width);
+		Root->TryGetNumberField(TEXT("height"), Out.Height);
+		Root->TryGetNumberField(TEXT("fps"), Out.Fps);
+		Root->TryGetBoolField(TEXT("streaming"), Out.bStreaming);
+		Root->TryGetBoolField(TEXT("control_allowed"), Out.bControlAllowed);
+		Root->TryGetBoolField(TEXT("key_required"), Out.bKeyRequired);
+		Root->TryGetNumberField(TEXT("max_viewers"), Out.MaxViewers);
+		for (const TSharedPtr<FJsonValue>& Value : *Viewers)
+		{
+			const TSharedPtr<FJsonObject>* Object = nullptr;
+			if (!Value.IsValid() || !Value->TryGetObject(Object) || !Object || !Object->IsValid())
+			{
+				continue;
+			}
+			FUIStreamViewer& Viewer = Out.Viewers.AddDefaulted_GetRef();
+			(*Object)->TryGetStringField(TEXT("address"), Viewer.Address);
+			(*Object)->TryGetBoolField(TEXT("connected"), Viewer.bConnected);
+			(*Object)->TryGetBoolField(TEXT("controlling"), Viewer.bControlling);
+			(*Object)->TryGetNumberField(TEXT("seconds"), Viewer.Seconds);
+			Viewer.Address.RemoveFromStart(TEXT("::ffff:")); // an IPv4 viewer reaching an IPv6 socket
+		}
+		return true;
+	}
+
+	EUIStreamProbe ClassifyUIStreamAnswer(int32 Code, const FString& Body, const FString& ContentSecurityPolicy, FUIStreamStatus& OutStatus)
+	{
+		if (Code == 200 && ParseUIStreamStatus(Body, OutStatus))
+		{
+			return EUIStreamProbe::Running;
+		}
+		// rammpui-stream.sh sends every answer with this policy, and these exact texts before it had
+		// /status; another program's 404 or 403 is not taken for one.
+		const bool bStreamerPolicy = ContentSecurityPolicy.Contains(TEXT("frame-ancestors 'none'"));
+		const bool bOldNotFound = Code == 404 && Body.TrimStartAndEnd() == TEXT("not found");
+		const bool bOldNeedsKey = Code == 403 && Body.StartsWith(TEXT("This stream needs its key"));
+		return bStreamerPolicy && (bOldNotFound || bOldNeedsKey) ? EUIStreamProbe::NoStatus : EUIStreamProbe::BadAnswer;
+	}
+
+	FRow DescribeUIStream(EUIStreamProbe Probe, const FUIStreamStatus& Status, int32 Port, const TArray<FString>& DeviceAddresses)
+	{
+		FRow Row;
+		Row.Title = LOCTEXT("UIStreamTitle", "UI stream (browsers)");
+		const FText PortText = FText::AsNumber(Port, &FNumberFormattingOptions::DefaultNoGrouping());
+		switch (Probe)
+		{
+			case EUIStreamProbe::Unknown:
+				Row.State = EState::Off;
+				Row.StateText = LOCTEXT("UIStreamChecking", "Checking");
+				Row.Detail = FText::Format(LOCTEXT("UIStreamAsking", "Asking rammpui-stream.sh on port {0}..."), PortText);
+				return Row;
+			case EUIStreamProbe::NotRunning:
+				Row.State = EState::Off;
+				Row.StateText = LOCTEXT("NotRunning", "Not running");
+#if PLATFORM_LINUX
+				Row.Detail = FText::Format(LOCTEXT("UIStreamStartIt",
+					"Nothing on port {0}. Start rammpui-stream.sh (or rammpui-x.sh with RAMMP_STREAM=1) to watch and control this screen from a browser on the network."), PortText);
+#else
+				Row.Detail = FText::Format(LOCTEXT("UIStreamJetsonOnly",
+					"Nothing on port {0}. The UI streamer, rammpui-stream.sh, runs beside the app on the Jetson."), PortText);
+#endif
+				return Row;
+			case EUIStreamProbe::NoStatus:
+				Row.State = EState::Idle;
+				Row.StateText = LOCTEXT("UIStreamRunning", "Running");
+				Row.Detail = FText::Format(LOCTEXT("UIStreamOld", "Port {0}  ·  this rammpui-stream.sh is older and does not report its viewers"), PortText);
+				return Row;
+			case EUIStreamProbe::BadAnswer:
+				Row.State = EState::Error;
+				Row.StateText = LOCTEXT("UIStreamUnexpected", "Unexpected answer");
+				Row.Detail = FText::Format(LOCTEXT("UIStreamNotOurs", "Port {0} answered, but not as rammpui-stream.sh does. Is another program using it?"), PortText);
+				return Row;
+			default:
+				break;
+		}
+
+		// Running: where to open it, what it sends, and who is watching.
+		const int32	  ShownPort = Status.Port > 0 ? Status.Port : Port;
+		// One address to open for each of the device's addresses ("or" between them): which one a phone
+		// reaches depends on the network it is on.
+		TArray<FString> Urls;
+		for (const FString& Address : DeviceAddresses)
+		{
+			Urls.Add(FString::Printf(TEXT("http://%s:%d/%s"), *Address, ShownPort, Status.bKeyRequired ? TEXT("?key=<its key>") : TEXT("")));
+		}
+		if (Urls.IsEmpty())
+		{
+			Urls.Add(FString::Printf(TEXT("http://<this device>:%d/%s"), ShownPort, Status.bKeyRequired ? TEXT("?key=<its key>") : TEXT("")));
+		}
+		const FText Open = FText::Format(LOCTEXT("UIStreamOpen", "Open {0}"), FText::FromString(FString::Join(Urls, TEXT(" or "))));
+		FText Video = FText::Format(LOCTEXT("UIStreamVideo", "{0}x{1}, {2} fps, {3}"), FText::AsNumber(Status.Width, &FNumberFormattingOptions::DefaultNoGrouping()),
+			FText::AsNumber(Status.Height, &FNumberFormattingOptions::DefaultNoGrouping()), FText::AsNumber(Status.Fps), FText::FromString(Status.Encoder));
+		if (Status.bHardwareEncoder)
+		{
+			Video = FText::Format(LOCTEXT("UIStreamHardware", "{0} (hardware)"), Video);
+		}
+		if (!Status.bControlAllowed)
+		{
+			Video = FText::Format(LOCTEXT("UIStreamViewOnly", "{0}, view only"), Video);
+		}
+
+		if (Status.Viewers.IsEmpty())
+		{
+			Row.State = EState::Idle;
+			Row.StateText = LOCTEXT("UIStreamReady", "Ready");
+			Row.Detail = FText::Format(LOCTEXT("UIStreamNoViewers", "{0} on a phone, tablet or laptop on this network\nNo viewers  ·  {1}"), Open, Video);
+			return Row;
+		}
+
+		int32		  Connected = 0;
+		TArray<FText> Lines;
+		Lines.Add(FText::Format(LOCTEXT("UIStreamViewers", "{0}  ·  {1} {1}|plural(one=viewer,other=viewers)"), Open, Status.Viewers.Num()));
+		for (const FUIStreamViewer& Viewer : Status.Viewers)
+		{
+			Connected += Viewer.bConnected ? 1 : 0;
+			const FText What = !Viewer.bConnected ? LOCTEXT("UIStreamViewerConnecting", "connecting")
+				: Viewer.bControlling			  ? LOCTEXT("UIStreamViewerControl", "has control")
+												  : LOCTEXT("UIStreamViewerWatching", "watching");
+			Lines.Add(FText::Format(LOCTEXT("UIStreamViewer", "{0}: {1}, {2}"),
+				FText::FromString(Viewer.Address.IsEmpty() ? FString(TEXT("?")) : Viewer.Address), What, Age(Viewer.Seconds)));
+		}
+		Lines.Add(Video);
+		Row.State = Connected > 0 ? EState::Active : EState::Idle;
+		Row.StateText = Connected > 0 ? LOCTEXT("UIStreamStreaming", "Streaming") : LOCTEXT("UIStreamConnecting", "Connecting");
+		Row.Detail = FText::Join(FText::FromString(TEXT("\n")), Lines);
+		return Row;
 	}
 } // namespace RammsConnectionStatus
 
