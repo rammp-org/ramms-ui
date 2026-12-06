@@ -134,7 +134,11 @@ public:
 
 	// -- Conversion, public for the tests -----------------------------------------
 
-	/** A block in Unreal's convention, in the map frame: cm, y flipped, winding reversed, linear colour. */
+	/**
+	 * A block in Unreal's convention, in the map frame: cm, y flipped, winding reversed, linear colour.
+	 * Shared between the game thread and the build workers as TSharedPtr<const FBlock>, whose reference
+	 * count is thread-safe: UE5's TSharedPtr defaults to ESPMode::ThreadSafe (SharedPointerFwd.h).
+	 */
 	struct FBlock
 	{
 		FIntVector		  Index = FIntVector::ZeroValue;
