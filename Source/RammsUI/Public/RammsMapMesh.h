@@ -69,6 +69,13 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Map")
 	bool bFollowPose = true;
 
+	/**
+	 * The robot's frame, where this actor is: a pose is used only when its child_frame is this one (or
+	 * not given) and its frame is the map's. Empty: any child_frame.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Map")
+	FString RobotFrame = TEXT("base_link");
+
 	// -- Drawing -----------------------------------------------------------------
 
 	/** The edge of a chunk: blocks are drawn in groups this size, one mesh each (cm). */
@@ -175,6 +182,7 @@ private:
 	struct FChunk
 	{
 		TMap<FIntVector, TSharedPtr<const FBlock>> Blocks;
+		/** Changed since its last build started: it is in DirtyChunks. */
 		bool									   bDirty = false;
 		bool									   bBuilding = false;
 		double									   LastChange = 0.0;
@@ -202,6 +210,12 @@ private:
 
 	TMap<FIntVector, FChunk> Chunks;
 	TArray<FBuild>			 Builds;
+
+	/** Chunks waiting for a rebuild, oldest change first: one changing all the time cannot keep the rest waiting. */
+	TArray<FIntVector> DirtyChunks;
+
+	/** The last pose that came before the map's frame was known: used once it is. */
+	TOptional<FRammsMapPose> EarlyPose;
 
 	/** Bumped on every clear, so a build started before it is dropped. */
 	uint32 Generation = 1;

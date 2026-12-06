@@ -133,6 +133,20 @@ bool FRammsMapMeshBuild::RunTest(const FString& Parameters)
 		FanBlocks.Add(Fan);
 		ARammsMapMesh::BuildChunk(FanBlocks, FanMesh);
 		TestEqual(TEXT("a non-manifold edge keeps all its triangles"), FanMesh.TriangleCount(), 3);
+		// Each triangle's colour and normal elements belong to its own corners, the extra one's included.
+		const UE::Geometry::FDynamicMeshColorOverlay*  FanColors = FanMesh.Attributes()->PrimaryColors();
+		const UE::Geometry::FDynamicMeshNormalOverlay* FanNormals = FanMesh.Attributes()->PrimaryNormals();
+		for (const int32 Tid : FanMesh.TriangleIndicesItr())
+		{
+			const UE::Geometry::FIndex3i Corners = FanMesh.GetTriangle(Tid);
+			const UE::Geometry::FIndex3i ColorIds = FanColors->GetTriangle(Tid);
+			const UE::Geometry::FIndex3i NormalIds = FanNormals->GetTriangle(Tid);
+			for (int32 k = 0; k < 3; ++k)
+			{
+				TestEqual(TEXT("a colour element on its own corner"), FanColors->GetParentVertex(ColorIds[k]), Corners[k]);
+				TestEqual(TEXT("a normal element on its own corner"), FanNormals->GetParentVertex(NormalIds[k]), Corners[k]);
+			}
+		}
 	}
 	return true;
 }

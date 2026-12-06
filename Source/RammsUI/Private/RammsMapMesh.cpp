@@ -130,10 +130,17 @@ void ARammsMapMesh::BuildChunk(const TArray<TSharedPtr<const FBlock>>& Blocks, F
 			{
 				// An edge already shared by two triangles (marching cubes makes a few): give this one its
 				// own corners rather than leave a hole.
+				// Its own overlay elements too: an element belongs to one vertex.
 				const int32 A = Mesh.AppendVertex(Mesh.GetVertex(Vid[a]));
 				const int32 B = Mesh.AppendVertex(Mesh.GetVertex(Vid[b]));
 				const int32 C = Mesh.AppendVertex(Mesh.GetVertex(Vid[c]));
-				AddTriangle(A, B, C, Elements);
+				FIndex3i	Own;
+				for (int32 k = 0; k < 3; ++k)
+				{
+					Own[k] = Colors->AppendElement(Block->Colors[k == 0 ? a : k == 1 ? b : c]);
+					Normals->AppendElement(Block->Normals[k == 0 ? a : k == 1 ? b : c]);
+				}
+				AddTriangle(A, B, C, Own);
 			}
 		}
 	}
@@ -186,6 +193,12 @@ void ARammsMapMesh::Tick(float DeltaSeconds)
 	if (Done > 0)
 	{
 		Pending.RemoveAt(0, Done);
+	}
+
+	// Following the pose turned off: the map's frame is the robot's again.
+	if (!bFollowPose && MapRoot && !MapRoot->GetRelativeTransform().Equals(FTransform::Identity))
+	{
+		MapRoot->SetRelativeTransform(FTransform::Identity);
 	}
 
 	FinishBuilds();
@@ -250,8 +263,9 @@ void ARammsMapMesh::ApplyUpdate(FUpdate& Update)
 	{
 		ClearMap(TEXT("the block size changed"));
 	}
-	else if (Info.bClear && BlockCount > 0)
+	else if (Info.bClear)
 	{
+		// Every time, even with no blocks left: a build still running must not bring back what it held.
 		ClearMap(TEXT("the sender cleared it"));
 	}
 	bHaveEpoch = true;
@@ -263,6 +277,12 @@ void ARammsMapMesh::ApplyUpdate(FUpdate& Update)
 		MapFrame = Info.Frame;
 		UE_LOG(LogRammsMap, Log, TEXT("%s: map frame '%s', blocks of %.2f m, voxels of %.3f m, from '%s'"), *GetName(), *MapFrame,
 			BlockSize, VoxelSize, *Info.Source);
+		if (EarlyPose.IsSet())
+		{
+			const FRammsMapPose Pose = EarlyPose.GetValue();
+			EarlyPose.Reset();
+			ApplyPose(Pose);
+		}
 	}
 
 	const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
@@ -285,7 +305,11 @@ void ARammsMapMesh::ApplyUpdate(FUpdate& Update)
 			}
 			Chunk.Blocks.Add(Block->Index, Block);
 		}
-		Chunk.bDirty = true;
+		if (!Chunk.bDirty)
+		{
+			Chunk.bDirty = true;
+			DirtyChunks.Add(ChunkIndex);
+		}
 		Chunk.LastChange = Now;
 	}
 	++MessageCount;
@@ -296,6 +320,21 @@ void ARammsMapMesh::ApplyPose(const FRammsMapPose& Pose)
 {
 	if (!bFollowPose)
 	{
+		return;
+	}
+	if (!RobotFrame.IsEmpty() && !Pose.ChildFrame.IsEmpty() && Pose.ChildFrame != RobotFrame)
+	{
+		SetStatus(FString::Printf(TEXT("a pose of '%s' was ignored: the robot is '%s'"), *Pose.ChildFrame, *RobotFrame));
+		return;
+	}
+	if (MapFrame.IsEmpty())
+	{
+		EarlyPose = Pose; // which frame it must be in is not known yet
+		return;
+	}
+	if (!Pose.Frame.IsEmpty() && Pose.Frame != MapFrame)
+	{
+		SetStatus(FString::Printf(TEXT("a pose in '%s' was ignored: the map is in '%s'"), *Pose.Frame, *MapFrame));
 		return;
 	}
 	// The robot's pose in the map; the world is the robot's, so the map moves by its inverse.
@@ -309,7 +348,10 @@ void ARammsMapMesh::ApplyPose(const FRammsMapPose& Pose)
 
 void ARammsMapMesh::ClearMap(const TCHAR* Why)
 {
-	UE_LOG(LogRammsMap, Log, TEXT("%s: map cleared: %s (%d blocks, %d chunks)"), *GetName(), Why, BlockCount, ChunkCount);
+	if (BlockCount > 0 || Builds.Num() > 0)
+	{
+		UE_LOG(LogRammsMap, Log, TEXT("%s: map cleared: %s (%d blocks, %d chunks)"), *GetName(), Why, BlockCount, ChunkCount);
+	}
 	for (const TPair<FIntVector, TObjectPtr<UDynamicMeshComponent>>& Pair : ChunkComponents)
 	{
 		if (Pair.Value)
@@ -319,6 +361,7 @@ void ARammsMapMesh::ClearMap(const TCHAR* Why)
 	}
 	ChunkComponents.Reset();
 	Chunks.Reset();
+	DirtyChunks.Reset();
 	++Generation; // builds still running belong to the map just cleared
 	BlockCount = 0;
 	ChunkCount = 0;
@@ -329,29 +372,41 @@ void ARammsMapMesh::ClearMap(const TCHAR* Why)
 
 void ARammsMapMesh::StartBuilds()
 {
-	TArray<FIntVector> Emptied;
-	for (TPair<FIntVector, FChunk>& Pair : Chunks)
+	// Oldest change first. A chunk left with no blocks goes at once, whatever is building: a build of
+	// it still running finds it gone and is dropped. One still building waits its turn, keeping its place.
+	TArray<FIntVector> Waiting;
+	for (const FIntVector& Key : DirtyChunks)
 	{
-		if (Builds.Num() >= MaxBuildsInFlight)
-		{
-			break;
-		}
-		FChunk& Chunk = Pair.Value;
-		if (!Chunk.bDirty || Chunk.bBuilding)
+		FChunk* Chunk = Chunks.Find(Key);
+		if (!Chunk)
 		{
 			continue;
 		}
-		Chunk.bDirty = false;
-		if (Chunk.Blocks.Num() == 0)
+		if (Chunk->Blocks.Num() == 0)
 		{
-			Emptied.Add(Pair.Key);
+			if (TObjectPtr<UDynamicMeshComponent>* Component = ChunkComponents.Find(Key))
+			{
+				if (*Component)
+				{
+					(*Component)->DestroyComponent();
+				}
+				ChunkComponents.Remove(Key);
+			}
+			TriangleCount -= Chunk->Triangles;
+			Chunks.Remove(Key);
+			continue;
+		}
+		if (Chunk->bBuilding || Builds.Num() >= MaxBuildsInFlight)
+		{
+			Waiting.Add(Key);
 			continue;
 		}
 		TArray<TSharedPtr<const FBlock>> Blocks;
-		Chunk.Blocks.GenerateValueArray(Blocks);
-		Chunk.bBuilding = true;
+		Chunk->Blocks.GenerateValueArray(Blocks);
+		Chunk->bDirty = false;
+		Chunk->bBuilding = true;
 		FBuild& Build = Builds.AddDefaulted_GetRef();
-		Build.Chunk = Pair.Key;
+		Build.Chunk = Key;
 		Build.Generation = Generation;
 		Build.Mesh = Async(EAsyncExecution::ThreadPool, [Blocks = MoveTemp(Blocks)]() -> TSharedPtr<FDynamicMesh3> {
 			TSharedPtr<FDynamicMesh3> Mesh = MakeShared<FDynamicMesh3>();
@@ -359,19 +414,7 @@ void ARammsMapMesh::StartBuilds()
 			return Mesh;
 		});
 	}
-	for (const FIntVector& Key : Emptied)
-	{
-		if (TObjectPtr<UDynamicMeshComponent>* Component = ChunkComponents.Find(Key))
-		{
-			TriangleCount -= Chunks[Key].Triangles;
-			if (*Component)
-			{
-				(*Component)->DestroyComponent();
-			}
-			ChunkComponents.Remove(Key);
-		}
-		Chunks.Remove(Key);
-	}
+	DirtyChunks = MoveTemp(Waiting);
 	ChunkCount = ChunkComponents.Num();
 }
 
