@@ -186,7 +186,14 @@ void ARammsMapMesh::Tick(float DeltaSeconds)
 	{
 		if (TSharedPtr<FUpdate> Update = Pending[Done].Get())
 		{
-			ApplyUpdate(*Update);
+			if (Update->Pose.IsSet())
+			{
+				ApplyPose(Update->Pose.GetValue());
+			}
+			else
+			{
+				ApplyUpdate(*Update);
+			}
 		}
 		++Done;
 	}
@@ -218,7 +225,17 @@ void ARammsMapMesh::HandleMessage(int32 ConnectionId, const FRammsStreamMessage&
 		FRammsMapPose Pose;
 		if (RammsMeshBlocks::ParsePose(Message, Pose) && (Layer.IsEmpty() || Pose.Layer == Layer))
 		{
-			ApplyPose(Pose);
+			if (Pending.IsEmpty())
+			{
+				ApplyPose(Pose);
+			}
+			else
+			{
+				// Behind the map updates still decoding: applied after them, against their frame.
+				TSharedPtr<FUpdate> Update = MakeShared<FUpdate>();
+				Update->Pose = Pose;
+				Pending.Add(MakeFulfilledPromise<TSharedPtr<FUpdate>>(Update).GetFuture());
+			}
 		}
 		return;
 	}
@@ -405,9 +422,11 @@ void ARammsMapMesh::StartBuilds()
 		Chunk->Blocks.GenerateValueArray(Blocks);
 		Chunk->bDirty = false;
 		Chunk->bBuilding = true;
+		Chunk->BuildSerial = ++LastBuildSerial;
 		FBuild& Build = Builds.AddDefaulted_GetRef();
 		Build.Chunk = Key;
 		Build.Generation = Generation;
+		Build.Serial = Chunk->BuildSerial;
 		Build.Mesh = Async(EAsyncExecution::ThreadPool, [Blocks = MoveTemp(Blocks)]() -> TSharedPtr<FDynamicMesh3> {
 			TSharedPtr<FDynamicMesh3> Mesh = MakeShared<FDynamicMesh3>();
 			BuildChunk(Blocks, *Mesh);
@@ -429,9 +448,9 @@ void ARammsMapMesh::FinishBuilds()
 		FBuild Build = MoveTemp(Builds[i]);
 		Builds.RemoveAt(i);
 		FChunk* Chunk = Build.Generation == Generation ? Chunks.Find(Build.Chunk) : nullptr;
-		if (!Chunk)
+		if (!Chunk || !Chunk->bBuilding || Chunk->BuildSerial != Build.Serial)
 		{
-			continue; // cleared, or emptied, while it was built
+			continue; // cleared, or emptied (and perhaps made again), while it was built
 		}
 		Chunk->bBuilding = false;
 		TSharedPtr<FDynamicMesh3> Mesh = Build.Mesh.Get();

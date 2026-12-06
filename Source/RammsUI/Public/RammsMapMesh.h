@@ -172,11 +172,14 @@ protected:
 
 private:
 	/** One MESH_BLOCKS message, decoded and converted on a worker. */
+	/** One MESH_BLOCKS message, decoded and converted on a worker; or a pose, queued with them so both are
+	 *  applied in the order they came (a pose is checked against the map frame of the updates before it). */
 	struct FUpdate
 	{
 		FRammsMeshBlocksInfo			 Info;
 		TArray<TSharedPtr<const FBlock>> Blocks;
 		FString							 Error;
+		TOptional<FRammsMapPose>		 Pose;
 	};
 
 	struct FChunk
@@ -185,6 +188,8 @@ private:
 		/** Changed since its last build started: it is in DirtyChunks. */
 		bool									   bDirty = false;
 		bool									   bBuilding = false;
+		/** The build of it running (FBuild::Serial), while bBuilding. */
+		uint32									   BuildSerial = 0;
 		double									   LastChange = 0.0;
 		int32									   Triangles = 0;
 	};
@@ -193,6 +198,8 @@ private:
 	{
 		FIntVector									  Chunk;
 		uint32										  Generation = 0;
+		/** Which build of its chunk this is: a chunk removed and made again meanwhile has another. */
+		uint32										  Serial = 0;
 		TFuture<TSharedPtr<UE::Geometry::FDynamicMesh3>> Mesh;
 	};
 
@@ -219,6 +226,9 @@ private:
 
 	/** Bumped on every clear, so a build started before it is dropped. */
 	uint32 Generation = 1;
+
+	/** The last FBuild::Serial handed out. */
+	uint32 LastBuildSerial = 0;
 
 	bool  bHaveEpoch = false;
 	bool  bHavePose = false;
