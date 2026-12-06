@@ -131,6 +131,16 @@ public:
 	URammsSettingsSwitch* GetDepthSheetImageControl() const { return DepthSheetImageControl; }
 
 	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
+	URammsSettingsSwitch* GetTurntableControl() const { return TurntableControl; }
+
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
+	URammsSettingsSlider* GetTurntableSpeedControl() const { return TurntableSpeedControl; }
+
+	/** Whether the turntable speed row is showing (it is while the turntable is on). */
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
+	bool AreTurntableRowsShown() const;
+
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
 	URammsSettingsSlider* GetEllipsoidTopControl() const { return EllipsoidTopControl; }
 
 	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
@@ -220,6 +230,8 @@ private:
 	void		  UpdateProjectionHint();
 	/** Show each method's rows while it is selected, and hide them otherwise. */
 	void		  UpdatePGMRows();
+	/** Show the turntable speed row while the turntable is on, and hide it otherwise. */
+	void		  UpdateTurntableRows();
 	URammsSettingsSlider* MakePGMSlider(const TArray<float>& Steps, TFunction<void(URammsSettingsSubsystem*, float)> Set);
 	void		  UpdateLayout();
 	/** Reset and Quit side by side when the card's content is at least this wide, else stacked. */
@@ -309,6 +321,16 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<URammsSettingsSwitch> DepthSheetImageControl;
+
+	UPROPERTY(Transient)
+	TObjectPtr<URammsSettingsSwitch> TurntableControl;
+
+	UPROPERTY(Transient)
+	TObjectPtr<URammsSettingsSlider> TurntableSpeedControl;
+
+	/** The turntable speed row and its divider, shown only while the turntable is on. */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UWidget>> TurntableRows;
 
 	UPROPERTY(Transient)
 	TObjectPtr<URammsSettingsSlider> EllipsoidTopControl;
