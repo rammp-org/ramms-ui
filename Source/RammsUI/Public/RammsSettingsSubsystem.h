@@ -130,6 +130,14 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
 	void SetOrbitPointAhead(float CM);
 
+	/** Turn the 3D view around its orbit point by itself (the turntable), or stop it. */
+	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
+	void SetTurntable(bool bOn);
+
+	/** How fast the turntable turns the view, in degrees a second. */
+	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
+	void SetTurntableSpeed(float DegreesPerSecond);
+
 	/** How far the ellipsoid projection reaches above its rim, in cm (0: a bowl, open at the top). */
 	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
 	void SetEllipsoidTopHeight(float CM);

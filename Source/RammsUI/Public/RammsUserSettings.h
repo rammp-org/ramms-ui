@@ -185,6 +185,18 @@ public:
 	float OrbitPointAheadCM = 0.0f;
 
 	/**
+	 * Turn the 3D view around its orbit point by itself, slowly and steadily: for demos and recordings,
+	 * where a drag slow enough to watch turns the view in jumps. Read by the project's orbit camera
+	 * (RammpUI: URammpOrbitPointComponent), which turns at TurntableDegreesPerSecond while it is on.
+	 */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Camera")
+	bool bTurntable = false;
+
+	/** How fast the turntable turns the view, in degrees a second: 0.75 takes 8 minutes a turn. */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Camera", meta = (ClampMin = "0.05", ClampMax = "90", Units = "deg"))
+	float TurntableDegreesPerSecond = 0.75f;
+
+	/**
 	 * Put the camera's colour image on the 3D scene built from depth (the depth sheet and its boxes).
 	 * Off leaves them their material's plain look.
 	 */
@@ -244,6 +256,9 @@ public:
 
 	/** The steps of the panel's orbit point slider, in cm. */
 	static const TArray<float>& GetOrbitPointAheadSteps();
+
+	/** The steps of the panel's turntable speed slider, in degrees a second. */
+	static const TArray<float>& GetTurntableSpeedSteps();
 
 	/** The steps of the panel's ellipsoid top height slider, in cm. */
 	static const TArray<float>& GetEllipsoidTopHeightSteps();

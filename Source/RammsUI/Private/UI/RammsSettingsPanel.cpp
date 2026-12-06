@@ -116,6 +116,18 @@ namespace RammsSettingsPanelPrivate
 		return FString::Printf(TEXT("Unreal Engine %s"), *FEngineVersion::Current().ToString(EVersionComponent::Patch));
 	}
 
+	/** A turntable speed as the panel writes it, with how long a turn takes: "0.75°/s  ·  8 min a turn". */
+	static FText TurntableText(float DegreesPerSecond)
+	{
+		FNumberFormattingOptions Options;
+		Options.MaximumFractionalDigits = 2;
+		const float Seconds = 360.0f / FMath::Max(DegreesPerSecond, 0.01f);
+		const FText Turn = Seconds >= 90.0f
+			? FText::Format(LOCTEXT("TurnMinutes", "{0} min a turn"), FText::AsNumber(FMath::RoundToInt(Seconds / 60.0f)))
+			: FText::Format(LOCTEXT("TurnSeconds", "{0} s a turn"), FText::AsNumber(FMath::RoundToInt(Seconds)));
+		return FText::Format(LOCTEXT("TurntableSpeed", "{0}°/s  ·  {1}"), FText::AsNumber(DegreesPerSecond, &Options), Turn);
+	}
+
 	static FText HoldText(float Seconds)
 	{
 		if (Seconds < 0.0f)
@@ -512,6 +524,30 @@ void URammsSettingsPanel::BuildContent(UVerticalBox* Sections)
 			LOCTEXT("DepthSheetImageDesc", "Paints the camera's picture onto the shapes built from the depth camera. Off shows them plain."),
 			DepthSheetImageControl, false);
 
+		// The turntable: the view turning by itself, for demos and recordings. Its speed only while on.
+		TurntableControl = WidgetTree->ConstructWidget<URammsSettingsSwitch>(URammsSettingsSwitch::StaticClass());
+		TurntableControl->OnChanged.AddWeakLambda(this, [this](bool bOn) {
+			if (URammsSettingsSubsystem* Settings = URammsSettingsSubsystem::Get(this))
+			{
+				Settings->SetTurntable(bOn);
+			}
+		});
+		AddRow(Section, LOCTEXT("TurntableTitle", "Turntable"),
+			LOCTEXT("TurntableDesc", "Turns the 3D view slowly around the chair by itself, for demos and recordings. A drag or pinch still works while it turns."),
+			TurntableControl, false);
+
+		TurntableSpeedControl = WidgetTree->ConstructWidget<URammsSettingsSlider>(URammsSettingsSlider::StaticClass());
+		TurntableSpeedControl->Setup(URammsUserSettings::GetTurntableSpeedSteps(), [](float DegreesPerSecond) {
+			return RammsSettingsPanelPrivate::TurntableText(DegreesPerSecond);
+		});
+		TurntableSpeedControl->OnCommitted.AddWeakLambda(this, [this](float DegreesPerSecond) {
+			if (URammsSettingsSubsystem* Settings = URammsSettingsSubsystem::Get(this))
+			{
+				Settings->SetTurntableSpeed(DegreesPerSecond);
+			}
+		});
+		TurntableRows.Append(AddRow(Section, LOCTEXT("TurntableSpeedTitle", "Turntable speed"),
+			LOCTEXT("TurntableSpeedDesc", "How fast the view turns. Applies when you let go."), TurntableSpeedControl, true));
 	}
 
 	// ── Zoom: for anyone who cannot pinch
@@ -1009,6 +1045,15 @@ void URammsSettingsPanel::SyncFromSettings(bool bInstant)
 	{
 		DepthSheetImageControl->SetIsOn(Settings->bDepthSheetCameraImage, bInstant);
 	}
+	if (TurntableControl)
+	{
+		TurntableControl->SetIsOn(Settings->bTurntable, bInstant);
+	}
+	if (TurntableSpeedControl)
+	{
+		TurntableSpeedControl->SetValue(Settings->TurntableDegreesPerSecond);
+	}
+	UpdateTurntableRows();
 	if (EllipsoidTopControl)
 	{
 		EllipsoidTopControl->SetValue(Settings->EllipsoidTopHeightCM);
@@ -1059,6 +1104,23 @@ void URammsSettingsPanel::UpdatePGMRows()
 	Show(PointRows, bPoints);
 	Show(EllipsoidRows, Method == ERammsProjectionMethod::Ellipsoid);
 	Show(PlaneRows, Method == ERammsProjectionMethod::Plane);
+}
+
+void URammsSettingsPanel::UpdateTurntableRows()
+{
+	const bool bOn = URammsUserSettings::Get()->bTurntable;
+	for (UWidget* Row : TurntableRows)
+	{
+		if (Row)
+		{
+			Row->SetVisibility(bOn ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+		}
+	}
+}
+
+bool URammsSettingsPanel::AreTurntableRowsShown() const
+{
+	return TurntableRows.Num() > 0 && TurntableRows.Last() && TurntableRows.Last()->GetVisibility() != ESlateVisibility::Collapsed;
 }
 
 bool URammsSettingsPanel::ArePointRowsShown() const

@@ -550,6 +550,19 @@ void URammsSettingsSubsystem::SetOrbitPointAhead(float CM)
 	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, OrbitPointAheadCM));
 }
 
+void URammsSettingsSubsystem::SetTurntable(bool bOn)
+{
+	// Nothing to push: the project's orbit camera reads it each frame.
+	URammsUserSettings::Get()->bTurntable = bOn;
+	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, bTurntable));
+}
+
+void URammsSettingsSubsystem::SetTurntableSpeed(float DegreesPerSecond)
+{
+	URammsUserSettings::Get()->TurntableDegreesPerSecond = FMath::Clamp(DegreesPerSecond, 0.05f, 90.0f);
+	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, TurntableDegreesPerSecond));
+}
+
 const FName URammsSettingsSubsystem::ProjectionPlaneTag(TEXT("RammsProjectionPlane"));
 
 void URammsSettingsSubsystem::SetPlaneSize(float CM)
@@ -1082,6 +1095,8 @@ void URammsSettingsSubsystem::MirrorToPropertyStore()
 	UI->SetPropertyAsByte(TEXT("Settings.PointColorMode"), static_cast<uint8>(Settings->PointColorMode));
 	UI->SetPropertyAsBool(TEXT("Settings.RoundPoints"), Settings->bRoundPoints);
 	UI->SetPropertyAsFloat(TEXT("Settings.OrbitPointAheadCM"), Settings->OrbitPointAheadCM);
+	UI->SetPropertyAsBool(TEXT("Settings.Turntable"), Settings->bTurntable);
+	UI->SetPropertyAsFloat(TEXT("Settings.TurntableDegreesPerSecond"), Settings->TurntableDegreesPerSecond);
 	UI->SetPropertyAsFloat(TEXT("Settings.EllipsoidTopHeightCM"), Settings->EllipsoidTopHeightCM);
 	UI->SetPropertyAsFloat(TEXT("Settings.PlaneSizeCM"), Settings->PlaneSizeCM);
 	UI->SetPropertyAsBool(TEXT("Settings.ShowZoomButton"), Settings->bShowZoomButton);

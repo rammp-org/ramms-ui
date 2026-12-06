@@ -37,6 +37,8 @@ void URammsUserSettings::ResetToDefaults()
 	bShowDetectionLabels = true;
 	InterfaceScale = 1.0f;
 	OrbitPointAheadCM = 0.0f;
+	bTurntable = false;
+	TurntableDegreesPerSecond = 0.75f;
 	bDepthSheetCameraImage = true;
 	EllipsoidTopHeightCM = 100.0f;
 	PlaneSizeCM = 1000.0f;
@@ -84,6 +86,14 @@ const TArray<float>& URammsUserSettings::GetPlaneSizeSteps()
 const TArray<float>& URammsUserSettings::GetOrbitPointAheadSteps()
 {
 	static const TArray<float> Steps = { 0.0f, 10.0f, 20.0f, 30.0f, 40.0f, 50.0f, 60.0f, 70.0f, 80.0f, 90.0f, 100.0f, 120.0f, 150.0f, 200.0f };
+	return Steps;
+}
+
+const TArray<float>& URammsUserSettings::GetTurntableSpeedSteps()
+{
+	// Fine at the slow end, where a recording sits (a turn in several minutes), coarse up to a quick
+	// spin for a look all round.
+	static const TArray<float> Steps = { 0.25f, 0.5f, 0.75f, 1.0f, 1.5f, 2.0f, 3.0f, 5.0f, 10.0f, 20.0f, 30.0f };
 	return Steps;
 }
 
