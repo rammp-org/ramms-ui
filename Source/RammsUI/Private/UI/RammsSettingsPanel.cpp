@@ -524,6 +524,29 @@ void URammsSettingsPanel::BuildContent(UVerticalBox* Sections)
 			LOCTEXT("DepthSheetImageDesc", "Paints the camera's picture onto the shapes built from the depth camera. Off shows them plain."),
 			DepthSheetImageControl, false);
 
+		// The robot's 3D map: on or off, and (while on) both sides of its surfaces or only the front.
+		MapControl = WidgetTree->ConstructWidget<URammsSettingsSwitch>(URammsSettingsSwitch::StaticClass());
+		MapControl->OnChanged.AddWeakLambda(this, [this](bool bOn) {
+			if (URammsSettingsSubsystem* Settings = URammsSettingsSubsystem::Get(this))
+			{
+				Settings->SetShowMap(bOn);
+			}
+		});
+		AddRow(Section, LOCTEXT("MapTitle", "3D map"),
+			LOCTEXT("MapDesc", "Shows the map the robot builds of the places it has seen. Off hides it; it keeps building while hidden."),
+			MapControl, false);
+
+		MapTwoSidedControl = WidgetTree->ConstructWidget<URammsSettingsSwitch>(URammsSettingsSwitch::StaticClass());
+		MapTwoSidedControl->OnChanged.AddWeakLambda(this, [this](bool bOn) {
+			if (URammsSettingsSubsystem* Settings = URammsSettingsSubsystem::Get(this))
+			{
+				Settings->SetMapTwoSided(bOn);
+			}
+		});
+		MapRows.Append(AddRow(Section, LOCTEXT("MapTwoSidedTitle", "Map: both sides"),
+			LOCTEXT("MapTwoSidedDesc", "Draws the map's surfaces from behind too. Off shows each only from the side the camera saw it, so walls and ceilings don't block the view from outside."),
+			MapTwoSidedControl, false));
+
 		// The turntable: the view turning by itself, for demos and recordings. Its speed only while on.
 		TurntableControl = WidgetTree->ConstructWidget<URammsSettingsSwitch>(URammsSettingsSwitch::StaticClass());
 		TurntableControl->OnChanged.AddWeakLambda(this, [this](bool bOn) {
@@ -1045,6 +1068,15 @@ void URammsSettingsPanel::SyncFromSettings(bool bInstant)
 	{
 		DepthSheetImageControl->SetIsOn(Settings->bDepthSheetCameraImage, bInstant);
 	}
+	if (MapControl)
+	{
+		MapControl->SetIsOn(Settings->bShowMap, bInstant);
+	}
+	if (MapTwoSidedControl)
+	{
+		MapTwoSidedControl->SetIsOn(Settings->bMapTwoSided, bInstant);
+	}
+	UpdateMapRows();
 	if (TurntableControl)
 	{
 		TurntableControl->SetIsOn(Settings->bTurntable, bInstant);
@@ -1116,6 +1148,23 @@ void URammsSettingsPanel::UpdateTurntableRows()
 			Row->SetVisibility(bOn ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
 		}
 	}
+}
+
+void URammsSettingsPanel::UpdateMapRows()
+{
+	const bool bOn = URammsUserSettings::Get()->bShowMap;
+	for (UWidget* Row : MapRows)
+	{
+		if (Row)
+		{
+			Row->SetVisibility(bOn ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+		}
+	}
+}
+
+bool URammsSettingsPanel::AreMapRowsShown() const
+{
+	return MapRows.Num() > 0 && MapRows.Last() && MapRows.Last()->GetVisibility() != ESlateVisibility::Collapsed;
 }
 
 bool URammsSettingsPanel::AreTurntableRowsShown() const

@@ -12,6 +12,7 @@
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
 #include "Materials/MaterialInterface.h"
+#include "RammsSettingsSubsystem.h"
 #include "RammsStreamProtocol.h"
 #include "RammsStreamingSubsystem.h"
 #include "UObject/ConstructorHelpers.h"
@@ -57,13 +58,15 @@ ARammsMapMesh::FBlock ARammsMapMesh::ConvertBlock(const FRammsMeshBlock& Block)
 		const FLinearColor C(Block.Colors.IsValidIndex(i) ? Block.Colors[i] : FColor::White);
 		Out.Colors[i] = FVector4f(C.R, C.G, C.B, 1.0f);
 	}
-	// Flipping y mirrors the mesh, so each triangle's winding is reversed to keep its front the front.
+	// The triangles as they are. The mapper's front is where (B - A) x (C - A) points (right-handed, and
+	// nvblox's normals agree on 98% of a real map's triangles). Flipping y mirrors that to where
+	// (C - A) x (B - A) points, which is Unreal's front (VectorUtil::Normal; a UProceduralMeshComponent
+	// box's faces): the mirror alone keeps the front the front. Reversing the winding as well turned
+	// every triangle away from where the camera saw it, so a single-sided map showed only the backs.
 	Out.Triangles.SetNumUninitialized(Block.Triangles.Num() / 3 * 3);
-	for (int32 t = 0; t + 2 < Block.Triangles.Num(); t += 3)
+	for (int32 t = 0; t < Out.Triangles.Num(); ++t)
 	{
 		Out.Triangles[t] = Block.Triangles[t];
-		Out.Triangles[t + 1] = Block.Triangles[t + 2];
-		Out.Triangles[t + 2] = Block.Triangles[t + 1];
 	}
 	return Out;
 }
@@ -151,6 +154,11 @@ void ARammsMapMesh::BuildChunk(const TArray<TSharedPtr<const FBlock>>& Blocks, F
 void ARammsMapMesh::BeginPlay()
 {
 	Super::BeginPlay();
+	// The operator's choices from Settings > 3D view: whether the map shows, and both sides or one.
+	if (const URammsSettingsSubsystem* Settings = URammsSettingsSubsystem::Get(this))
+	{
+		Settings->ApplyTo(this);
+	}
 	UGameInstance*			  GameInstance = GetGameInstance();
 	URammsStreamingSubsystem* Streaming = GameInstance ? GameInstance->GetSubsystem<URammsStreamingSubsystem>() : nullptr;
 	if (!Streaming)
@@ -160,6 +168,30 @@ void ARammsMapMesh::BeginPlay()
 	}
 	MessageHandle = Streaming->OnNativeMessageReceived.AddUObject(this, &ARammsMapMesh::HandleMessage);
 	UE_LOG(LogRammsMap, Log, TEXT("%s: map layer '%s' on channel %d"), *GetName(), *Layer, Channel);
+}
+
+void ARammsMapMesh::SetTwoSided(bool bEnable)
+{
+	bTwoSided = bEnable;
+	for (const TPair<FIntVector, TObjectPtr<UDynamicMeshComponent>>& Pair : ChunkComponents)
+	{
+		if (Pair.Value)
+		{
+			Pair.Value->SetTwoSided(bEnable); // remakes its render state only when it changes
+		}
+	}
+}
+
+void ARammsMapMesh::SetShowMap(bool bShow)
+{
+	bShowMap = bShow;
+	for (const TPair<FIntVector, TObjectPtr<UDynamicMeshComponent>>& Pair : ChunkComponents)
+	{
+		if (Pair.Value)
+		{
+			Pair.Value->SetVisibility(bShow);
+		}
+	}
 }
 
 void ARammsMapMesh::EndPlay(const EEndPlayReason::Type EndPlayReason)
@@ -485,7 +517,9 @@ UDynamicMeshComponent* ARammsMapMesh::MakeChunkComponent(const FIntVector& Chunk
 	// Never the component's own vertex colour override: its class-wide material is set only by the
 	// editor's modelling tools, and is null in a game (see ARammsDepthSheet::ApplyLook).
 	Component->SetColorOverrideMode(EDynamicMeshComponentColorOverrideMode::None);
+	// The material is single-sided (M_PGM_VertexColor), so this alone decides whether backs are drawn.
 	Component->SetTwoSided(bTwoSided);
+	Component->SetVisibility(bShowMap);
 	Component->SetShadowsEnabled(false);
 	UMaterialInterface* Look = Material ? Material.Get() : DefaultMaterial.Get();
 	if (!Look && GEngine)

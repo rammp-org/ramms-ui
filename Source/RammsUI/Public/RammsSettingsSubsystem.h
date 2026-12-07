@@ -89,6 +89,14 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
 	void SetDepthSheetCameraImage(bool bShow);
 
+	/** Show the robot's 3D map (every ARammsMapMesh), or hide it. */
+	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
+	void SetShowMap(bool bShow);
+
+	/** Draw both sides of the 3D map's surfaces, or only the side the camera saw. */
+	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
+	void SetMapTwoSided(bool bTwoSided);
+
 	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
 	void SetInterfaceScale(float Scale);
 
@@ -207,6 +215,7 @@ public:
 	void ApplyTo(class URammsDetectionWorldMarkers* Markers) const;
 	void ApplyTo(class URammsDetectionWorldLabels* Labels) const;
 	void ApplyTo(class ARammsDepthSheet* Sheet) const;
+	void ApplyTo(class ARammsMapMesh* Map) const;
 
 	/** A setting changed (its property name on URammsUserSettings); None after a reset. */
 	UPROPERTY(BlueprintAssignable, Category = "RAMMS|Settings")
@@ -224,6 +233,9 @@ public:
 private:
 	/** Send the projection events: when the operator has chosen a method, or always if bForce. */
 	void ApplyProjection(bool bForce = false);
+
+	/** Put the map choices (shown, both sides) on every ARammsMapMesh in the world. */
+	void ApplyMap();
 
 	/** Send the 3D depth limits the operator set; after a reset, the scene's own ones back. */
 	void ApplyPGM();

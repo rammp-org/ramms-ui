@@ -203,6 +203,18 @@ public:
 	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Camera")
 	bool bDepthSheetCameraImage = true;
 
+	/** Draw the robot's 3D map (ARammsMapMesh). Off hides it; it is still kept up to date. */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Camera")
+	bool bShowMap = true;
+
+	/**
+	 * Draw both sides of the 3D map's surfaces. Off (the default) draws only the side facing where the
+	 * camera saw each one from, so a wall seen from outside, or a ceiling from above, does not hide the
+	 * view; on draws them from either side, for a view the map is missing from, or to debug it.
+	 */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Camera")
+	bool bMapTwoSided = false;
+
 	// ── Projection surfaces ─────────────────────────────
 
 	/**
