@@ -89,6 +89,9 @@ public:
 	URammsSettingsSlider* GetScaleControl() const { return ScaleControl; }
 
 	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
+	URammsSettingsSwitch* GetDarkBackgroundControl() const { return DarkBackgroundControl; }
+
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
 	URammsSettingsSlider* GetPGMStretchControl() const { return PGMStretchControl; }
 
 	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
@@ -282,6 +285,9 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<URammsSettingsSlider> ScaleControl;
+
+	UPROPERTY(Transient)
+	TObjectPtr<URammsSettingsSwitch> DarkBackgroundControl;
 
 	UPROPERTY(Transient)
 	TObjectPtr<URammsSettingsSlider> PGMStretchControl;

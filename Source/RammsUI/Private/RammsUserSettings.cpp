@@ -36,6 +36,7 @@ void URammsUserSettings::ResetToDefaults()
 	bFadeAgingDetectionBoxes = true;
 	bShowDetectionLabels = true;
 	InterfaceScale = 1.0f;
+	bDarkBackground = false;
 	OrbitPointAheadCM = 0.0f;
 	bTurntable = false;
 	TurntableDegreesPerSecond = 0.75f;

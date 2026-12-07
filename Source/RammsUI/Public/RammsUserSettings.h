@@ -149,6 +149,15 @@ public:
 	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Display", meta = (ClampMin = "0.6", ClampMax = "2.0"))
 	float InterfaceScale = 1.0f;
 
+	/**
+	 * A black background behind the 3D scene instead of the sky, for more contrast: the sky (a sky
+	 * sphere, sky atmosphere or atmospheric fog), height fog and clouds are hidden. The chair, the map
+	 * and the camera images stay lit as they are. URammsSettingsSubsystem::SetDarkBackground has what
+	 * counts as the sky.
+	 */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Display")
+	bool bDarkBackground = false;
+
 	// ── Selection ───────────────────────────────────────
 
 	/**
