@@ -40,6 +40,8 @@ void URammsUserSettings::ResetToDefaults()
 	bTurntable = false;
 	TurntableDegreesPerSecond = 0.75f;
 	bDepthSheetCameraImage = true;
+	bShowMap = true;
+	bMapTwoSided = false;
 	EllipsoidTopHeightCM = 100.0f;
 	PlaneSizeCM = 1000.0f;
 	bShowZoomButton = true;

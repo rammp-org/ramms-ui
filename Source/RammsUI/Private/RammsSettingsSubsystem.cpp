@@ -13,6 +13,7 @@
 #include "HAL/IConsoleManager.h"
 #include "RammsCameraProjectionManager.h"
 #include "RammsDepthSheet.h"
+#include "RammsMapMesh.h"
 #include "RammsDetectionWorldMarkers.h"
 #include "RammsUIEventTypes.h"
 #include "RammsUISubsystem.h"
@@ -452,6 +453,20 @@ void URammsSettingsSubsystem::SetDepthSheetCameraImage(bool bShow)
 	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, bDepthSheetCameraImage));
 }
 
+void URammsSettingsSubsystem::SetShowMap(bool bShow)
+{
+	URammsUserSettings::Get()->bShowMap = bShow;
+	ApplyMap();
+	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, bShowMap));
+}
+
+void URammsSettingsSubsystem::SetMapTwoSided(bool bTwoSided)
+{
+	URammsUserSettings::Get()->bMapTwoSided = bTwoSided;
+	ApplyMap();
+	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, bMapTwoSided));
+}
+
 void URammsSettingsSubsystem::SetInterfaceScale(float Scale)
 {
 	URammsUserSettings::Get()->InterfaceScale = FMath::Clamp(Scale, 0.6f, 2.0f);
@@ -638,6 +653,7 @@ void URammsSettingsSubsystem::ResetToDefaults()
 	ApplyProjection(true);
 	ApplyPGM();
 	ApplyDetections();
+	ApplyMap();
 	ApplyDisplay();
 	ApplyZoom();
 	ApplyPlaneSize();
@@ -664,6 +680,7 @@ void URammsSettingsSubsystem::ApplyAll()
 	ApplyProjection();
 	ApplyPGM();
 	ApplyDetections();
+	ApplyMap();
 	ApplyDisplay();
 	ApplyZoom();
 	ApplyPlaneSize();
@@ -1032,6 +1049,30 @@ void URammsSettingsSubsystem::ApplyTo(ARammsDepthSheet* Sheet) const
 	Sheet->SetShowCameraImage(URammsUserSettings::Get()->bDepthSheetCameraImage);
 }
 
+void URammsSettingsSubsystem::ApplyTo(ARammsMapMesh* Map) const
+{
+	if (!Map)
+	{
+		return;
+	}
+	// Always, as for the depth sheet: the menu is the one place these are set, and the map is spawned
+	// by the stream receiver, not placed with values of its own.
+	const URammsUserSettings* Settings = URammsUserSettings::Get();
+	Map->SetShowMap(Settings->bShowMap);
+	Map->SetTwoSided(Settings->bMapTwoSided);
+}
+
+void URammsSettingsSubsystem::ApplyMap()
+{
+	if (UWorld* World = GetWorld())
+	{
+		for (TActorIterator<ARammsMapMesh> It(World); It; ++It)
+		{
+			ApplyTo(*It);
+		}
+	}
+}
+
 void URammsSettingsSubsystem::ApplyDetections()
 {
 	const UWorld* World = GetWorld();
@@ -1084,6 +1125,8 @@ void URammsSettingsSubsystem::MirrorToPropertyStore()
 	UI->SetPropertyAsBool(TEXT("Settings.FadeAgingDetectionBoxes"), Settings->bFadeAgingDetectionBoxes);
 	UI->SetPropertyAsBool(TEXT("Settings.ShowDetectionLabels"), Settings->bShowDetectionLabels);
 	UI->SetPropertyAsBool(TEXT("Settings.DepthSheetCameraImage"), Settings->bDepthSheetCameraImage);
+	UI->SetPropertyAsBool(TEXT("Settings.ShowMap"), Settings->bShowMap);
+	UI->SetPropertyAsBool(TEXT("Settings.MapTwoSided"), Settings->bMapTwoSided);
 	UI->SetPropertyAsFloat(TEXT("Settings.InterfaceScale"), Settings->InterfaceScale);
 	UI->SetPropertyAsFloat(TEXT("Settings.PGMMaxEdgeStretchCM"), Settings->PGMMaxEdgeStretchCM);
 	UI->SetPropertyAsFloat(TEXT("Settings.PGMMinDepthCM"), Settings->PGMMinDepthCM);

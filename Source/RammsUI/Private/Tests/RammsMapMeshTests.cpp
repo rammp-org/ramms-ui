@@ -7,6 +7,7 @@
 #include "DynamicMesh/DynamicMesh3.h"
 #include "DynamicMesh/DynamicMeshAttributeSet.h"
 #include "Misc/AutomationTest.h"
+#include "VectorUtil.h"
 #include "RammsMapMesh.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -36,12 +37,13 @@ namespace
 		return Block;
 	}
 
+	/** Where triangle Tri's front faces in Unreal: the engine's own VectorUtil::Normal, (C - A) x (B - A). */
 	FVector3f FaceNormal(const ARammsMapMesh::FBlock& Block, int32 Tri)
 	{
-		const FVector3f A = Block.Positions[Block.Triangles[Tri * 3]];
-		const FVector3f B = Block.Positions[Block.Triangles[Tri * 3 + 1]];
-		const FVector3f C = Block.Positions[Block.Triangles[Tri * 3 + 2]];
-		return FVector3f::CrossProduct(B - A, C - A).GetSafeNormal();
+		const FVector3d A(Block.Positions[Block.Triangles[Tri * 3]]);
+		const FVector3d B(Block.Positions[Block.Triangles[Tri * 3 + 1]]);
+		const FVector3d C(Block.Positions[Block.Triangles[Tri * 3 + 2]]);
+		return FVector3f(UE::Geometry::VectorUtil::Normal(A, B, C));
 	}
 } // namespace
 
@@ -53,8 +55,10 @@ bool FRammsMapMeshConvert::RunTest(const FString& Parameters)
 	TestTrue(TEXT("metres to cm, y flipped"), Quad.Positions[1].Equals(FVector3f(35.0f, -5.0f, 10.0f), 1e-3f));
 	TestTrue(TEXT("normal up stays up"), Quad.Normals[0].Equals(FVector3f::UpVector, 1e-6f));
 	TestTrue(TEXT("sRGB red to linear"), FMath::IsNearlyEqual(Quad.Colors[0].X, 1.0f) && Quad.Colors[0].Y == 0.0f && Quad.Colors[0].W == 1.0f);
-	TestTrue(TEXT("winding reversed"), Quad.Triangles == TArray<uint16>({ 0, 2, 1, 0, 3, 2 }));
-	// Unreal's front is where (B - A) x (C - A) points, as for its own generated meshes.
+	// The mirror (y flipped) is all the winding needs: the triangles keep the mapper's order.
+	TestTrue(TEXT("winding kept"), Quad.Triangles == TArray<uint16>({ 0, 1, 2, 0, 2, 3 }));
+	// Unreal's front (VectorUtil::Normal) is the side the mapper's normal points to: a single-sided
+	// floor shows from above.
 	TestTrue(TEXT("the floor faces up"), FaceNormal(Quad, 0).Equals(FVector3f::UpVector, 1e-4f));
 	TestTrue(TEXT("both triangles"), FaceNormal(Quad, 1).Equals(FVector3f::UpVector, 1e-4f));
 

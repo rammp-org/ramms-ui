@@ -131,6 +131,16 @@ public:
 	URammsSettingsSwitch* GetDepthSheetImageControl() const { return DepthSheetImageControl; }
 
 	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
+	URammsSettingsSwitch* GetMapControl() const { return MapControl; }
+
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
+	URammsSettingsSwitch* GetMapTwoSidedControl() const { return MapTwoSidedControl; }
+
+	/** Whether the map's both-sides row is showing (it is while the map is on). */
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
+	bool AreMapRowsShown() const;
+
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
 	URammsSettingsSwitch* GetTurntableControl() const { return TurntableControl; }
 
 	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
@@ -230,6 +240,8 @@ private:
 	void		  UpdateProjectionHint();
 	/** Show each method's rows while it is selected, and hide them otherwise. */
 	void		  UpdatePGMRows();
+	/** Show the map's both-sides row while the map is on, and hide it otherwise. */
+	void		  UpdateMapRows();
 	/** Show the turntable speed row while the turntable is on, and hide it otherwise. */
 	void		  UpdateTurntableRows();
 	URammsSettingsSlider* MakePGMSlider(const TArray<float>& Steps, TFunction<void(URammsSettingsSubsystem*, float)> Set);
@@ -321,6 +333,16 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<URammsSettingsSwitch> DepthSheetImageControl;
+
+	UPROPERTY(Transient)
+	TObjectPtr<URammsSettingsSwitch> MapControl;
+
+	UPROPERTY(Transient)
+	TObjectPtr<URammsSettingsSwitch> MapTwoSidedControl;
+
+	/** The map's both-sides row and its divider, shown only while the map is on. */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UWidget>> MapRows;
 
 	UPROPERTY(Transient)
 	TObjectPtr<URammsSettingsSwitch> TurntableControl;

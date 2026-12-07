@@ -21,7 +21,10 @@
 //
 // WHERE IT IS
 // The map's coordinates are ROS's (metres, right-handed, z up) in the map's frame ("odom"). They
-// are converted to Unreal's (cm, y flipped, winding reversed). The UI's world is the robot's
+// are converted to Unreal's (cm, y flipped). Flipping y turns the right-handed map left-handed, which
+// is all the winding needs: the mapper's triangles keep their order, and their front (Unreal's
+// (C - A) x (B - A), VectorUtil::Normal) is the side the mapper's normals point to, towards where the
+// camera saw the surface from. The UI's world is the robot's
 // (base_link): the map is placed by the inverse of the robot's pose in the map, which the sender
 // sends as a pose message on the same channel. Until one comes, the map frame is the robot's. The
 // actor's own transform is where base_link is in the level: leave it at the origin.
@@ -94,11 +97,30 @@ public:
 	TObjectPtr<UMaterialInterface> Material;
 
 	/**
-	 * Draw both sides of every triangle. On by default: the map is open (a wall is one sheet, seen from
-	 * whichever side the view orbits to). Off: only the side facing where the camera saw it from.
+	 * Draw both sides of every triangle. Off by default: only the side facing where the camera saw it
+	 * from, so a wall seen from outside the room, or a ceiling from above, does not hide what is behind
+	 * it. On: every surface from either side, for a view the map would otherwise be missing from, or to
+	 * debug it. Settings > 3D view sets it (URammsSettingsSubsystem::SetMapTwoSided); change it at run
+	 * time with SetTwoSided.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "RAMMS|Map")
-	bool bTwoSided = true;
+	bool bTwoSided = false;
+
+	/**
+	 * Draw the map. Off hides it but keeps it up to date: it still takes every message and builds every
+	 * chunk, so it is current the moment it is shown again. Settings > 3D view sets it
+	 * (URammsSettingsSubsystem::SetShowMap); change it at run time with SetShowMap.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "RAMMS|Map")
+	bool bShowMap = true;
+
+	/** Draw both sides of every triangle, or only the front: on every chunk now and every chunk made later. */
+	UFUNCTION(BlueprintCallable, Category = "RAMMS|Map")
+	void SetTwoSided(bool bEnable);
+
+	/** Show the map, or hide it (it is still kept up to date while hidden). */
+	UFUNCTION(BlueprintCallable, Category = "RAMMS|Map")
+	void SetShowMap(bool bShow);
 
 	// -- What it has -------------------------------------------------------------
 
@@ -135,7 +157,8 @@ public:
 	// -- Conversion, public for the tests -----------------------------------------
 
 	/**
-	 * A block in Unreal's convention, in the map frame: cm, y flipped, winding reversed, linear colour.
+	 * A block in Unreal's convention, in the map frame: cm, y flipped, linear colour, the triangles as
+	 * the mapper wound them (see WHERE IT IS).
 	 * Shared between the game thread and the build workers as TSharedPtr<const FBlock>, whose reference
 	 * count is thread-safe: UE5's TSharedPtr defaults to ESPMode::ThreadSafe (SharedPointerFwd.h).
 	 */
