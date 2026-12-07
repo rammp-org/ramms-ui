@@ -2,6 +2,7 @@
 
 #include "RammsSettingsSubsystem.h"
 
+#include "Components/LightComponentBase.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/StaticMesh.h"
@@ -478,26 +479,24 @@ const FName URammsSettingsSubsystem::BackgroundTag(TEXT("RammsBackground"));
 
 namespace RammsSettings
 {
-	/** The sky, and what hangs in front of it: hidden by the dark background. Lights never are. */
-	static bool IsBackground(const AActor& Actor)
+	/** A sky atmosphere, atmospheric fog, height fog or volumetric cloud: by class name, so a class an
+	 *  engine version drops (AtmosphericFog) costs nothing. */
+	static bool IsSkyComponent(const UActorComponent& Component)
+	{
+		const FString Name = Component.GetClass()->GetName();
+		return Name.Contains(TEXT("SkyAtmosphere")) || Name.Contains(TEXT("AtmosphericFog")) || Name.Contains(TEXT("HeightFog"))
+			|| Name.Contains(TEXT("VolumetricCloud"));
+	}
+
+	/** A backdrop: tagged RammsBackground, or a sky sphere (the engine's BP_Sky_Sphere). All it draws goes. */
+	static bool IsBackdrop(const AActor& Actor)
 	{
 		if (Actor.ActorHasTag(URammsSettingsSubsystem::BackgroundTag))
 		{
 			return true;
 		}
 		const FString ClassName = Actor.GetClass()->GetName();
-		if (ClassName.Contains(TEXT("SkySphere")) || ClassName.Contains(TEXT("Sky_Sphere")))
-		{
-			return true;
-		}
-		// By class name, so a component class an engine version drops (AtmosphericFog) costs nothing.
-		bool bBackground = false;
-		Actor.ForEachComponent(false, [&bBackground](const UActorComponent* Component) {
-			const FString Name = Component->GetClass()->GetName();
-			bBackground |= Name.Contains(TEXT("SkyAtmosphere")) || Name.Contains(TEXT("AtmosphericFog")) || Name.Contains(TEXT("HeightFog"))
-				|| Name.Contains(TEXT("VolumetricCloud"));
-		});
-		return bBackground;
+		return ClassName.Contains(TEXT("SkySphere")) || ClassName.Contains(TEXT("Sky_Sphere"));
 	}
 } // namespace RammsSettings
 
@@ -510,26 +509,33 @@ void URammsSettingsSubsystem::ApplyBackground()
 	}
 	if (URammsUserSettings::Get()->bDarkBackground)
 	{
-		// Nothing drawn behind the scene is black: with the sky gone, so is the background. The lights
-		// stay (a static sky light keeps what it captured), so the chair and the map are lit as before.
+		// Nothing drawn behind the scene is black: with the sky gone, so is the background. Components,
+		// not actors, are hidden, and never a light: an actor holding the sun with its sky (a "sun and
+		// sky" Blueprint) keeps the sun, and a static sky light keeps what it captured, so the chair and
+		// the map are lit as before.
 		for (TActorIterator<AActor> It(World); It; ++It)
 		{
-			AActor* Actor = *It;
-			if (!Actor->IsHidden() && RammsSettings::IsBackground(*Actor))
-			{
-				Actor->SetActorHiddenInGame(true);
-				HiddenBackground.AddUnique(Actor);
-			}
+			const bool bBackdrop = RammsSettings::IsBackdrop(**It);
+			It->ForEachComponent(false, [this, bBackdrop](UActorComponent* Component) {
+				USceneComponent* Scene = Cast<USceneComponent>(Component);
+				const bool		 bHide = Scene && Scene->IsVisible() && !Scene->IsA<ULightComponentBase>()
+					&& ((bBackdrop && Scene->IsA<UPrimitiveComponent>()) || RammsSettings::IsSkyComponent(*Scene));
+				if (bHide)
+				{
+					Scene->SetVisibility(false);
+					HiddenBackground.AddUnique(Scene);
+				}
+			});
 		}
 	}
 	else
 	{
-		// Only what the dark background hid: an actor the level hides stays hidden.
-		for (const TWeakObjectPtr<AActor>& Actor : HiddenBackground)
+		// Only what the dark background hid: anything the level hides stays hidden.
+		for (const TWeakObjectPtr<USceneComponent>& Component : HiddenBackground)
 		{
-			if (Actor.IsValid())
+			if (Component.IsValid())
 			{
-				Actor->SetActorHiddenInGame(false);
+				Component->SetVisibility(true);
 			}
 		}
 		HiddenBackground.Reset();
