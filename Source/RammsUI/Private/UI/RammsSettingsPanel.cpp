@@ -612,6 +612,17 @@ void URammsSettingsPanel::BuildContent(UVerticalBox* Sections)
 		});
 		AddRow(Section, LOCTEXT("ScaleTitle", "Interface size"),
 			LOCTEXT("ScaleDesc", "Makes text, buttons and panels larger or smaller. Applies when you let go."), ScaleControl, true);
+
+		DarkBackgroundControl = WidgetTree->ConstructWidget<URammsSettingsSwitch>(URammsSettingsSwitch::StaticClass());
+		DarkBackgroundControl->OnChanged.AddWeakLambda(this, [this](bool bOn) {
+			if (URammsSettingsSubsystem* Settings = URammsSettingsSubsystem::Get(this))
+			{
+				Settings->SetDarkBackground(bOn);
+			}
+		});
+		AddRow(Section, LOCTEXT("DarkBackgroundTitle", "Dark background"),
+			LOCTEXT("DarkBackgroundDesc", "A black background behind the 3D view instead of the sky, for more contrast. The chair, the map and the camera images stay lit."),
+			DarkBackgroundControl, false);
 	}
 
 	// ── Connections: where to reach this device, and what is listening and connected
@@ -1016,6 +1027,10 @@ void URammsSettingsPanel::SyncFromSettings(bool bInstant)
 	if (ScaleControl)
 	{
 		ScaleControl->SetValue(Settings->InterfaceScale);
+	}
+	if (DarkBackgroundControl)
+	{
+		DarkBackgroundControl->SetIsOn(Settings->bDarkBackground, bInstant);
 	}
 	if (const URammsSettingsSubsystem* Subsystem = URammsSettingsSubsystem::Get(this))
 	{

@@ -32,6 +32,7 @@
 #include "Subsystems/WorldSubsystem.h"
 #include "RammsSettingsSubsystem.generated.h"
 
+class USceneComponent;
 class APlayerController;
 class URammsCameraProjectionManager;
 class URammsSettingsPanel;
@@ -99,6 +100,19 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
 	void SetInterfaceScale(float Scale);
+
+	/**
+	 * A black background behind the 3D scene (on), or the scene's own sky (off). Hidden while on, in
+	 * the world this subsystem serves: what actors tagged RammsBackground and sky spheres (a class
+	 * name with SkySphere or Sky_Sphere, as the engine's BP_Sky_Sphere) draw, and sky atmosphere,
+	 * atmospheric fog, height fog and volumetric cloud components wherever they are. Components are
+	 * hidden, never a light, so the scene stays lit; only what this hid is shown again.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
+	void SetDarkBackground(bool bDark);
+
+	/** Tag an actor with this to have the dark background hide it (a backdrop of the project's own). */
+	static const FName BackgroundTag;
 
 	/** The 3D depth mesh's longest triangle edge, in cm. */
 	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
@@ -269,6 +283,12 @@ private:
 	bool ShouldPush(FName SettingName, bool bIsDefault) const;
 	void ApplyDetections();
 	void ApplyDisplay();
+
+	/** Hide the sky and fog for the dark background, or show again what this hid. */
+	void ApplyBackground();
+
+	/** What ApplyBackground hid (to show only those again). */
+	TArray<TWeakObjectPtr<USceneComponent>> HiddenBackground;
 	void MirrorToPropertyStore();
 	void Changed(FName SettingName);
 

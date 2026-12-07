@@ -2,6 +2,7 @@
 
 #include "RammsSettingsSubsystem.h"
 
+#include "Components/LightComponentBase.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/StaticMesh.h"
@@ -467,6 +468,80 @@ void URammsSettingsSubsystem::SetMapTwoSided(bool bTwoSided)
 	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, bMapTwoSided));
 }
 
+void URammsSettingsSubsystem::SetDarkBackground(bool bDark)
+{
+	URammsUserSettings::Get()->bDarkBackground = bDark;
+	ApplyBackground();
+	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, bDarkBackground));
+}
+
+const FName URammsSettingsSubsystem::BackgroundTag(TEXT("RammsBackground"));
+
+namespace RammsSettings
+{
+	/** A sky atmosphere, atmospheric fog, height fog or volumetric cloud: by class name, so a class an
+	 *  engine version drops (AtmosphericFog) costs nothing. */
+	static bool IsSkyComponent(const UActorComponent& Component)
+	{
+		const FString Name = Component.GetClass()->GetName();
+		return Name.Contains(TEXT("SkyAtmosphere")) || Name.Contains(TEXT("AtmosphericFog")) || Name.Contains(TEXT("HeightFog"))
+			|| Name.Contains(TEXT("VolumetricCloud"));
+	}
+
+	/** A backdrop: tagged RammsBackground, or a sky sphere (the engine's BP_Sky_Sphere). All it draws goes. */
+	static bool IsBackdrop(const AActor& Actor)
+	{
+		if (Actor.ActorHasTag(URammsSettingsSubsystem::BackgroundTag))
+		{
+			return true;
+		}
+		const FString ClassName = Actor.GetClass()->GetName();
+		return ClassName.Contains(TEXT("SkySphere")) || ClassName.Contains(TEXT("Sky_Sphere"));
+	}
+} // namespace RammsSettings
+
+void URammsSettingsSubsystem::ApplyBackground()
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+	if (URammsUserSettings::Get()->bDarkBackground)
+	{
+		// Nothing drawn behind the scene is black: with the sky gone, so is the background. Components,
+		// not actors, are hidden, and never a light: an actor holding the sun with its sky (a "sun and
+		// sky" Blueprint) keeps the sun, and a static sky light keeps what it captured, so the chair and
+		// the map are lit as before.
+		for (TActorIterator<AActor> It(World); It; ++It)
+		{
+			const bool bBackdrop = RammsSettings::IsBackdrop(**It);
+			It->ForEachComponent(false, [this, bBackdrop](UActorComponent* Component) {
+				USceneComponent* Scene = Cast<USceneComponent>(Component);
+				const bool		 bHide = Scene && Scene->IsVisible() && !Scene->IsA<ULightComponentBase>()
+					&& ((bBackdrop && Scene->IsA<UPrimitiveComponent>()) || RammsSettings::IsSkyComponent(*Scene));
+				if (bHide)
+				{
+					Scene->SetVisibility(false);
+					HiddenBackground.AddUnique(Scene);
+				}
+			});
+		}
+	}
+	else
+	{
+		// Only what the dark background hid: anything the level hides stays hidden.
+		for (const TWeakObjectPtr<USceneComponent>& Component : HiddenBackground)
+		{
+			if (Component.IsValid())
+			{
+				Component->SetVisibility(true);
+			}
+		}
+		HiddenBackground.Reset();
+	}
+}
+
 void URammsSettingsSubsystem::SetInterfaceScale(float Scale)
 {
 	URammsUserSettings::Get()->InterfaceScale = FMath::Clamp(Scale, 0.6f, 2.0f);
@@ -655,6 +730,7 @@ void URammsSettingsSubsystem::ResetToDefaults()
 	ApplyDetections();
 	ApplyMap();
 	ApplyDisplay();
+	ApplyBackground();
 	ApplyZoom();
 	ApplyPlaneSize();
 	Changed(NAME_None);
@@ -682,6 +758,7 @@ void URammsSettingsSubsystem::ApplyAll()
 	ApplyDetections();
 	ApplyMap();
 	ApplyDisplay();
+	ApplyBackground();
 	ApplyZoom();
 	ApplyPlaneSize();
 	MirrorToPropertyStore();
@@ -1128,6 +1205,7 @@ void URammsSettingsSubsystem::MirrorToPropertyStore()
 	UI->SetPropertyAsBool(TEXT("Settings.ShowMap"), Settings->bShowMap);
 	UI->SetPropertyAsBool(TEXT("Settings.MapTwoSided"), Settings->bMapTwoSided);
 	UI->SetPropertyAsFloat(TEXT("Settings.InterfaceScale"), Settings->InterfaceScale);
+	UI->SetPropertyAsBool(TEXT("Settings.DarkBackground"), Settings->bDarkBackground);
 	UI->SetPropertyAsFloat(TEXT("Settings.PGMMaxEdgeStretchCM"), Settings->PGMMaxEdgeStretchCM);
 	UI->SetPropertyAsFloat(TEXT("Settings.PGMMinDepthCM"), Settings->PGMMinDepthCM);
 	UI->SetPropertyAsFloat(TEXT("Settings.PGMMaxDepthCM"), Settings->PGMMaxDepthCM);
