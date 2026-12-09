@@ -160,7 +160,7 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
 	void SetPointSizeDistanceScale(float Scale);
 
-	/** How far in front of the wheelchair the 3D view's camera orbits, in cm (0 or more). */
+	/** How far in front of the wheelchair the 3D view's camera orbits, in cm; negative: behind it (-500 to 500). */
 	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
 	void SetOrbitPointAhead(float CM);
 

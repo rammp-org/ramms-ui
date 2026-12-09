@@ -548,7 +548,12 @@ void URammsSettingsPanel::BuildContent(UVerticalBox* Sections)
 		UVerticalBox* Section = AddSection(Sections, LOCTEXT("ViewSection", "3D view"));
 		OrbitPointControl = WidgetTree->ConstructWidget<URammsSettingsSlider>(URammsSettingsSlider::StaticClass());
 		OrbitPointControl->Setup(URammsUserSettings::GetOrbitPointAheadSteps(), [](float CM) {
-			return CM <= 0.0f ? LOCTEXT("OrbitAtChair", "At the chair") : RammsSettingsPanelPrivate::DepthText(CM);
+			if (FMath::IsNearlyZero(CM))
+			{
+				return LOCTEXT("OrbitAtChair", "At the chair");
+			}
+			return FText::Format(CM > 0.0f ? LOCTEXT("OrbitAhead", "{0} ahead") : LOCTEXT("OrbitBehind", "{0} behind"),
+				RammsSettingsPanelPrivate::DepthText(FMath::Abs(CM)));
 		});
 		OrbitPointControl->OnCommitted.AddWeakLambda(this, [this](float CM) {
 			if (URammsSettingsSubsystem* Settings = URammsSettingsSubsystem::Get(this))
@@ -556,8 +561,8 @@ void URammsSettingsPanel::BuildContent(UVerticalBox* Sections)
 				Settings->SetOrbitPointAhead(CM);
 			}
 		});
-		AddRow(Section, LOCTEXT("OrbitPointTitle", "Orbit point ahead of the chair"),
-			LOCTEXT("OrbitPointDesc", "Moves the point the 3D view turns around out in front of the wheelchair, where the arm works. Applies when you let go."), OrbitPointControl, true);
+		AddRow(Section, LOCTEXT("OrbitPointTitle", "Orbit point"),
+			LOCTEXT("OrbitPointDesc", "Moves the point the 3D view turns around in front of the wheelchair, where the arm works, or behind it. Applies when you let go."), OrbitPointControl, true);
 
 		DepthSheetImageControl = WidgetTree->ConstructWidget<URammsSettingsSwitch>(URammsSettingsSwitch::StaticClass());
 		DepthSheetImageControl->OnChanged.AddWeakLambda(this, [this](bool bOn) {
