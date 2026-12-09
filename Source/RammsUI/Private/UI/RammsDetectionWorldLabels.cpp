@@ -25,7 +25,48 @@ namespace RammsDetectionWorldLabels
 		FLinearColor PlateColour = FLinearColor::White;
 		double		 DistanceSquared = 0.0;
 		TWeakObjectPtr<ARammsDetectionWorldMarker> Marker;
+		/** Where the label's box is on screen: the middle of the pill's bottom edge, unmoved. */
+		FVector2D	 Anchor = FVector2D::ZeroVector;
+		bool		 bSelected = false;
+		/** How far the label is drawn from its place above its box (spreading). */
+		FVector2D	 Offset = FVector2D::ZeroVector;
 	};
+
+	/**
+	 * The places a label of this size may be moved to, nearest first: straight above its box, up a
+	 * label's height at a time, and half or all of its width to either side; one step down, beside
+	 * its box, last. Up before sideways at the same distance, so a column of labels stacks before it
+	 * spreads.
+	 */
+	static TArray<FVector2D> SpreadCandidates(const FVector2D& PlateSize, float Spacing, int32 Steps)
+	{
+		TArray<FVector2D> Candidates;
+		const float		  StepY = PlateSize.Y + Spacing;
+		const float		  Sides[] = { 0.0f, PlateSize.X * 0.5f + Spacing, PlateSize.X + Spacing };
+		for (int32 Step = 0; Step <= Steps; ++Step)
+		{
+			for (const float Side : Sides)
+			{
+				Candidates.Add(FVector2D(Side, -Step * StepY));
+				if (Side > 0.0f)
+				{
+					Candidates.Add(FVector2D(-Side, -Step * StepY));
+				}
+			}
+		}
+		Candidates.StableSort([](const FVector2D& A, const FVector2D& B) { return A.SizeSquared() < B.SizeSquared(); });
+		Candidates.Add(FVector2D(PlateSize.X + Spacing, StepY));
+		Candidates.Add(FVector2D(-PlateSize.X - Spacing, StepY));
+		return Candidates;
+	}
+
+	/** How much of the box Min-Max lies over Rect grown by Pad on every side. */
+	static double OverlapArea(const FVector2D& Min, const FVector2D& Max, const FSlateRect& Rect, float Pad)
+	{
+		const double Width = FMath::Min<double>(Max.X, Rect.Right + Pad) - FMath::Max<double>(Min.X, Rect.Left - Pad);
+		const double Height = FMath::Min<double>(Max.Y, Rect.Bottom + Pad) - FMath::Max<double>(Min.Y, Rect.Top - Pad);
+		return Width > 0.0 && Height > 0.0 ? Width * Height : 0.0;
+	}
 } // namespace RammsDetectionWorldLabels
 
 URammsDetectionWorldLabels::URammsDetectionWorldLabels()
@@ -100,7 +141,9 @@ int32 URammsDetectionWorldLabels::NativePaint(const FPaintArgs& Args, const FGeo
 	const int32 Result = Super::NativePaint(
 		Args, AllottedGeometry, MyCullingRect, OutDrawElements, LayerId, InWidgetStyle, bParentEnabled);
 	DrawnLabels.Reset();
-	LastPaintSeconds = FPlatformTime::Seconds();
+	const double Now = FPlatformTime::Seconds();
+	const double PreviousPaint = LastPaintSeconds;
+	LastPaintSeconds = Now;
 
 	UWorld*			   World = GetWorld();
 	APlayerController* Controller = GetOwningPlayer();
@@ -213,27 +256,193 @@ int32 URammsDetectionWorldLabels::NativePaint(const FPaintArgs& Args, const FGeo
 		Label.PlateColour = PlateColour;
 		Label.DistanceSquared = DistanceSquared;
 		Label.Marker = const_cast<ARammsDetectionWorldMarker*>(Marker);
+		Label.Anchor = LocalPosition;
+		Label.bSelected = Marker->GetDetection().bSelected;
+	}
+
+	// ── Spreading ──
+	// Each label in turn takes the first place that covers no label placed before it: the selected
+	// object's first, so it stays over its box, then nearest first, as the nearer label is the one
+	// in front. Where every place is covered, the one covered least. The place is the target; the
+	// label glides to it, so labels slide aside rather than jump as the view turns.
+	{
+		const float Dt = PreviousPaint > 0.0 ? static_cast<float>(FMath::Clamp(Now - PreviousPaint, 0.0, 0.25)) : 0.0f;
+		const float Glide = LabelGlideRate <= 0.0f ? 1.0f : 1.0f - FMath::Exp(-LabelGlideRate * Dt);
+
+		TArray<int32> Order;
+		Order.Reserve(Pending.Num());
+		for (int32 Index = 0; Index < Pending.Num(); ++Index)
+		{
+			Order.Add(Index);
+		}
+		Order.StableSort([&Pending](int32 A, int32 B) {
+			if (Pending[A].bSelected != Pending[B].bSelected)
+			{
+				return Pending[A].bSelected;
+			}
+			return Pending[A].DistanceSquared < Pending[B].DistanceSquared;
+		});
+
+		TArray<FSlateRect> Placed;
+		Placed.Reserve(Pending.Num());
+		for (const int32 Index : Order)
+		{
+			RammsDetectionWorldLabels::FPendingLabel& Label = Pending[Index];
+			FVector2D								  Target = FVector2D::ZeroVector;
+			int32									  Chosen = 0;
+			FLabelPlace*							  Known = Places.Find(Label.Marker);
+
+			if (bSpreadLabels)
+			{
+				const TArray<FVector2D> Candidates =
+					RammsDetectionWorldLabels::SpreadCandidates(Label.PlateSize, LabelSpacing, MaxSpreadSteps);
+				const auto Cost = [&](const FVector2D& Offset) {
+					const FVector2D Min = Label.PlatePosition + Offset;
+					// Moved up off the top of the view: no place at all.
+					if (Offset.Y < 0.0f && Min.Y < 0.0f)
+					{
+						return TNumericLimits<double>::Max();
+					}
+					// Off the sides or the bottom of the view counts as covered, so a label moves on
+					// screen rather than off it.
+					const FVector2D Max = Min + Label.PlateSize;
+					double			Area = 0.0;
+					if (LocalSize.X > 0.0f && LocalSize.Y > 0.0f && Offset != FVector2D::ZeroVector)
+					{
+						const double Inside = FMath::Max(0.0, FMath::Min<double>(Max.X, LocalSize.X) - FMath::Max<double>(Min.X, 0.0))
+							* FMath::Max(0.0, FMath::Min<double>(Max.Y, LocalSize.Y) - FMath::Max<double>(Min.Y, 0.0));
+						Area += Label.PlateSize.X * Label.PlateSize.Y - Inside;
+					}
+					for (const FSlateRect& Other : Placed)
+					{
+						Area += RammsDetectionWorldLabels::OverlapArea(Min, Min + Label.PlateSize, Other, LabelSpacing);
+					}
+					return Area;
+				};
+
+				// Clear: covered by less than a square unit, so labels stacked exactly a spacing apart
+				// are not taken for touching through rounding.
+				constexpr double ClearArea = 1.0;
+				int32			 FirstClear = INDEX_NONE;
+				int32			 Least = 0;
+				double			 LeastCost = TNumericLimits<double>::Max();
+				for (int32 Candidate = 0; Candidate < Candidates.Num(); ++Candidate)
+				{
+					const double CandidateCost = Cost(Candidates[Candidate]);
+					if (CandidateCost < ClearArea && FirstClear == INDEX_NONE)
+					{
+						FirstClear = Candidate;
+					}
+					if (CandidateCost < LeastCost)
+					{
+						LeastCost = CandidateCost;
+						Least = Candidate;
+					}
+				}
+				// Back over its box whenever that is clear; otherwise where it was while that is still
+				// clear, so two labels on the edge of touching do not trade places every frame.
+				// The place it had is matched by where it is, not by its index: a label's width changes
+				// with its age text, and the candidates' order with it.
+				int32 Kept = INDEX_NONE;
+				if (Known)
+				{
+					double Nearest = TNumericLimits<double>::Max();
+					for (int32 Candidate = 0; Candidate < Candidates.Num(); ++Candidate)
+					{
+						const double Distance = FVector2D::DistSquared(Candidates[Candidate], Known->Target);
+						if (Distance < Nearest)
+						{
+							Nearest = Distance;
+							Kept = Candidate;
+						}
+					}
+				}
+				if (FirstClear == 0)
+				{
+					Chosen = 0;
+				}
+				else if (Kept != INDEX_NONE && Cost(Candidates[Kept]) < ClearArea)
+				{
+					Chosen = Kept;
+				}
+				else
+				{
+					Chosen = FirstClear != INDEX_NONE ? FirstClear : Least;
+				}
+				Target = Candidates[Chosen];
+			}
+
+			const FVector2D TargetMin = Label.PlatePosition + Target;
+			Placed.Add(FSlateRect(TargetMin, TargetMin + Label.PlateSize));
+
+			if (!Known)
+			{
+				// A label that has just appeared starts where it belongs rather than gliding in.
+				Known = &Places.Add(Label.Marker);
+				Known->Offset = Target;
+			}
+			else
+			{
+				Known->Offset = FMath::Lerp(Known->Offset, Target, Glide);
+			}
+			Known->Target = Target;
+			Known->LastSeen = Now;
+			Label.Offset = Known->Offset;
+		}
+
+		// Forget the labels not drawn this time (gone, culled or hidden): one that comes back is placed afresh.
+		for (auto It = Places.CreateIterator(); It; ++It)
+		{
+			if (!It.Key().IsValid() || It.Value().LastSeen != Now)
+			{
+				It.RemoveCurrent();
+			}
+		}
 	}
 
 	// Furthest first, so the nearest label is drawn last and lands on top of the ones behind it.
 	// Slate has no depth here -- paint order is the only ordering there is -- and TActorIterator
 	// hands actors over in whatever order the level holds them, which is why a far object's name
 	// could cover a near one's and look like a bug in the projection rather than in the sequence.
+	// The selected object's label is drawn last of all, on top wherever it is.
 	Pending.Sort([](const RammsDetectionWorldLabels::FPendingLabel&	 A,
 					 const RammsDetectionWorldLabels::FPendingLabel& B) {
+		if (A.bSelected != B.bSelected)
+		{
+			return !A.bSelected;
+		}
 		return A.DistanceSquared > B.DistanceSquared;
 	});
 
 	int32 Layer = LayerId;
 	for (const RammsDetectionWorldLabels::FPendingLabel& Label : Pending)
 	{
+		const FVector2D Plate = Label.PlatePosition + Label.Offset;
+
+		// A label moved off its box: a line from the box to the label's bottom edge, under the pill.
+		if (LeaderThickness > 0.0f && Label.Offset.Size() > LeaderMinOffset)
+		{
+			const float		Round = Label.PlateSize.Y * 0.5f;
+			const FVector2D End(FMath::Clamp(Label.Anchor.X, Plate.X + Round, Plate.X + FMath::Max(Label.PlateSize.X - Round, Round)),
+				Plate.Y + Label.PlateSize.Y);
+			TArray<FVector2f> Points;
+			Points.Add(FVector2f(Label.Anchor));
+			Points.Add(FVector2f(End));
+			FSlateDrawElement::MakeLines(OutDrawElements, Layer, AllottedGeometry.ToPaintGeometry(), Points,
+				ESlateDrawEffect::None, Label.PlateColour, true, LeaderThickness);
+			const float Dot = LeaderThickness * 3.0f;
+			FSlateDrawElement::MakeBox(OutDrawElements, Layer,
+				AllottedGeometry.ToPaintGeometry(FVector2D(Dot, Dot), FSlateLayoutTransform(Label.Anchor - FVector2D(Dot, Dot) * 0.5f)),
+				&PlateBrush, ESlateDrawEffect::None, Label.PlateColour);
+		}
+
 		FSlateDrawElement::MakeBox(OutDrawElements, Layer,
-			AllottedGeometry.ToPaintGeometry(Label.PlateSize, FSlateLayoutTransform(Label.PlatePosition)),
+			AllottedGeometry.ToPaintGeometry(Label.PlateSize, FSlateLayoutTransform(Plate)),
 			&PlateBrush, ESlateDrawEffect::None, Label.PlateColour);
 
 		FSlateDrawElement::MakeText(OutDrawElements, Layer + 1,
 			AllottedGeometry.ToPaintGeometry(
-				Label.TextSize, FSlateLayoutTransform(Label.PlatePosition + LabelPadding)),
+				Label.TextSize, FSlateLayoutTransform(Plate + LabelPadding)),
 			Label.Text, CachedLabelFont, ESlateDrawEffect::None, LabelTextColour);
 
 		// A pair of layers each, so a nearer pill covers the text of the one behind it rather
@@ -243,8 +452,8 @@ int32 URammsDetectionWorldLabels::NativePaint(const FPaintArgs& Args, const FGeo
 		// Where it landed, for FindLabelMarkerAt: a little larger, for a finger.
 		const FVector2D Pad(LabelTapPadding, LabelTapPadding);
 		FDrawnLabel&	Drawn = DrawnLabels.AddDefaulted_GetRef();
-		Drawn.Rect = FSlateRect::FromPointAndExtent(AllottedGeometry.LocalToAbsolute(Label.PlatePosition - Pad),
-			AllottedGeometry.LocalToAbsolute(Label.PlatePosition + Label.PlateSize + Pad) - AllottedGeometry.LocalToAbsolute(Label.PlatePosition - Pad));
+		Drawn.Rect = FSlateRect::FromPointAndExtent(AllottedGeometry.LocalToAbsolute(Plate - Pad),
+			AllottedGeometry.LocalToAbsolute(Plate + Label.PlateSize + Pad) - AllottedGeometry.LocalToAbsolute(Plate - Pad));
 		Drawn.Marker = Label.Marker;
 	}
 
