@@ -665,7 +665,7 @@ void URammsSettingsSubsystem::SetTapOffToDeselect(bool bEnable)
 void URammsSettingsSubsystem::SetOrbitPointAhead(float CM)
 {
 	// Nothing to push: the project's orbit camera reads it each frame and eases to it.
-	URammsUserSettings::Get()->OrbitPointAheadCM = FMath::Clamp(CM, 0.0f, 500.0f);
+	URammsUserSettings::Get()->OrbitPointAheadCM = FMath::Clamp(CM, -500.0f, 500.0f);
 	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, OrbitPointAheadCM));
 }
 

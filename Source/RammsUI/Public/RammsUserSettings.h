@@ -206,10 +206,11 @@ public:
 	/**
 	 * How far in front of the wheelchair the 3D view's camera orbits, in cm. 0 leaves the orbit point
 	 * where the project put it; more moves it ahead along the chair's forward direction, towards where
-	 * the arm works, so a drag turns the view around what is in front of the chair. Read by the
-	 * project's orbit camera (RammpUI: URammpOrbitPointComponent), which eases to it.
+	 * the arm works, so a drag turns the view around what is in front of the chair; less than 0 moves
+	 * it behind the chair. Read by the project's orbit camera (RammpUI: URammpOrbitPointComponent),
+	 * which eases to it.
 	 */
-	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Camera", meta = (ClampMin = "0", UIMax = "200", Units = "cm"))
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Camera", meta = (UIMin = "-200", UIMax = "200", Units = "cm"))
 	float OrbitPointAheadCM = 0.0f;
 
 	/**
@@ -317,7 +318,7 @@ public:
 	/** The point size's distance scales (PointSizeDistanceScale). */
 	static const TArray<float>& GetPointDistanceScaleSteps();
 
-	/** The steps of the panel's orbit point slider, in cm. */
+	/** The steps of the panel's orbit point slider, in cm: behind the chair (negative) to ahead of it. */
 	static const TArray<float>& GetOrbitPointAheadSteps();
 
 	/** The steps of the panel's turntable speed slider, in degrees a second. */
