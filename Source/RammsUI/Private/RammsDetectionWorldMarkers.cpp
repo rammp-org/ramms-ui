@@ -310,7 +310,6 @@ void ARammsDetectionWorldMarker::BeginPlay()
 
 	// A Blueprint subclass's TapChannel is not applied until after the constructor has run.
 	ApplyCollisionResponse();
-
 }
 
 void ARammsDetectionWorldMarker::EndPlay(const EEndPlayReason::Type EndPlayReason)
