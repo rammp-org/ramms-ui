@@ -209,6 +209,14 @@ public:
 	TObjectPtr<class UBoxComponent> Bounds;
 
 	/**
+	 * What draws the marker (bDrawMarker): a line batch of its own, redrawn every tick. Not the
+	 * DrawDebug* functions, which Shipping and Test builds compile out, so the boxes were invisible
+	 * on the chair's Shipping build.
+	 */
+	UPROPERTY(VisibleAnywhere, Category = "RAMMS|Detection")
+	TObjectPtr<class ULineBatchComponent> Lines;
+
+	/**
 	 * The channel this marker answers queries on, and the only one it answers at all. It must be
 	 * the channel URammsWorldTapLayer traces, or taps find nothing.
 	 *
@@ -244,7 +252,7 @@ public:
 	 *
 	 * On by default because the collision box renders nothing: a marker that can be tapped and not
 	 * seen is not a marker, and an operator cannot aim at it. Turn it off in a Blueprint subclass
-	 * that brings its own mesh, which is what should eventually replace this.
+	 * that brings its own mesh. Drawn by Lines, so Shipping builds draw it too.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Detection")
 	bool bDrawMarker = true;
@@ -336,7 +344,7 @@ public:
 	 * OFF, because URammsDetectionWorldLabels draws it properly: the 2D POIs' pill, in screen
 	 * space, at a size meant to be read. This is the fallback for a world with no RammsUI HUD in
 	 * it, and it is the old unreadable version -- bare text whose colour happens to be the colour
-	 * of the scene behind it often enough.
+	 * of the scene behind it often enough. Debug text, so not in Shipping or Test builds.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Detection|Appearance")
 	bool bDrawDebugLabel = false;
