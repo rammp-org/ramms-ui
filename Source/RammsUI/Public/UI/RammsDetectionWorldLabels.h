@@ -97,6 +97,40 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Detection", meta = (ClampMin = "0.0"))
 	float MaxLabelDistance = 0.0f;
 
+	/**
+	 * Move labels that would cover one another apart. Each label is placed in turn -- the selected
+	 * object's first, then the nearest -- in the nearest place that covers no label already placed
+	 * and stays on screen: above its box, up a label's height at a time, half or all of its width to
+	 * either side, or one step down beside its box; where every place is covered, the one covered
+	 * least. A label moved off its box gets a line back to it. Off: every label sits straight above
+	 * its box, overlapping as the boxes do.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Detection|Spreading")
+	bool bSpreadLabels = true;
+
+	/** Space kept between two labels when they are spread (Slate units). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Detection|Spreading", meta = (ClampMin = "0.0"))
+	float LabelSpacing = 4.0f;
+
+	/** How many label heights a label may be moved up, straight up or to one side, to find room. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Detection|Spreading", meta = (ClampMin = "0", ClampMax = "8"))
+	int32 MaxSpreadSteps = 3;
+
+	/**
+	 * How quickly a label glides to a new place, per second, so labels slide aside rather than jump
+	 * as the view turns. Zero jumps.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Detection|Spreading", meta = (ClampMin = "0.0"))
+	float LabelGlideRate = 12.0f;
+
+	/** The line from a moved label back to its box: thickness in Slate units, 0 for none. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Detection|Spreading", meta = (ClampMin = "0.0"))
+	float LeaderThickness = 2.0f;
+
+	/** A label moved further than this from its place above its box (Slate units) gets the line. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Detection|Spreading", meta = (ClampMin = "0.0"))
+	float LeaderMinOffset = 6.0f;
+
 	/** Room around a label that still counts as a press on it (Slate units), for a finger. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Detection", meta = (ClampMin = "0.0"))
 	float LabelTapPadding = 8.0f;
@@ -134,4 +168,17 @@ private:
 	};
 	mutable TArray<FDrawnLabel> DrawnLabels;
 	mutable double				LastPaintSeconds = -1.0;
+
+	/**
+	 * Where each marker's label was put, kept between paints: the offset it is drawn at (gliding
+	 * towards the place chosen), and the place chosen, which is kept while it stays clear so two
+	 * labels on the edge of touching do not trade places every frame.
+	 */
+	struct FLabelPlace
+	{
+		FVector2D Offset = FVector2D::ZeroVector;
+		FVector2D Target = FVector2D::ZeroVector;
+		double	  LastSeen = 0.0;
+	};
+	mutable TMap<TWeakObjectPtr<ARammsDetectionWorldMarker>, FLabelPlace> Places;
 };
