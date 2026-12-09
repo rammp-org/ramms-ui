@@ -4,6 +4,7 @@
 #include "RammsSettingsSubsystem.h"
 
 #include "Components/BoxComponent.h"
+#include "Components/LineBatchComponent.h"
 #include "Dom/JsonObject.h"
 #include "DrawDebugHelpers.h"
 #include "GameFramework/PlayerController.h"
@@ -276,6 +277,15 @@ ARammsDetectionWorldMarker::ARammsDetectionWorldMarker()
 	Bounds->SetBoxExtent(DefaultExtent);
 	ApplyCollisionResponse();
 
+	// Draws the box. Its lines are in world space; attached only so it comes and goes, and hides,
+	// with the marker. Nothing to trace against: taps are the Bounds box's.
+	Lines = CreateDefaultSubobject<ULineBatchComponent>(TEXT("Lines"));
+	Lines->SetupAttachment(Bounds);
+	Lines->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Lines->SetGenerateOverlapEvents(false);
+	Lines->SetCastShadow(false);
+	Lines->bCalculateAccurateBounds = true;
+
 	Bounds->OnClicked.AddDynamic(this, &ARammsDetectionWorldMarker::HandleClicked);
 	Bounds->OnInputTouchBegin.AddDynamic(this, &ARammsDetectionWorldMarker::HandleTouchBegin);
 }
@@ -301,19 +311,6 @@ void ARammsDetectionWorldMarker::BeginPlay()
 	// A Blueprint subclass's TapChannel is not applied until after the constructor has run.
 	ApplyCollisionResponse();
 
-#if !ENABLE_DRAW_DEBUG
-	// Everything this marker shows is a debug draw, and those compile out of Shipping and Test.
-	// Once per run, not once per marker: markers are spawned as objects come and go, so a
-	// per-instance log would be the same complaint for the life of the build.
-	static bool bWarnedNoDebugDraw = false;
-	if (!bWarnedNoDebugDraw)
-	{
-		bWarnedNoDebugDraw = true;
-		UE_LOG(LogRammsDetectionMarkers, Warning,
-			TEXT("Debug drawing is compiled out of this build, so world markers are invisible. "
-				 "Give MarkerClass a Blueprint subclass with a mesh, or ship Development."));
-	}
-#endif
 }
 
 void ARammsDetectionWorldMarker::EndPlay(const EEndPlayReason::Type EndPlayReason)
@@ -433,12 +430,11 @@ void ARammsDetectionWorldMarker::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 
-	if (!bDrawMarker || !Bounds)
+	if (Lines)
 	{
-		return;
+		Lines->Flush();
 	}
-	const UWorld* World = GetWorld();
-	if (!World)
+	if (!bDrawMarker || !Bounds || !Lines)
 	{
 		return;
 	}
@@ -465,11 +461,13 @@ void ARammsDetectionWorldMarker::Tick(float DeltaSeconds)
 
 	// Fill first, outline over it: the outline is what gives the box its edges once several of them
 	// overlap, and a fill drawn afterwards would wash the near ones out.
-	DrawDebugSolidBox(World, Centre, Extent, Rotation, FillColour, false, -1.0f, 0);
-	DrawDebugBox(World, Centre, Extent, Rotation, LineColour, false, -1.0f, 0,
+	// Life time 0: until the next tick's Flush.
+	Lines->DrawSolidBox(FBox(-Extent, Extent), FTransform(Rotation, Centre), FillColour, SDPG_World, 0.0f);
+	Lines->DrawBox(Centre, Extent, Rotation, LineColour, 0.0f, SDPG_World,
 		bSelected ? SelectedLineThickness : LineThickness);
 
-	if (bDrawDebugLabel)
+	const UWorld* World = GetWorld();
+	if (bDrawDebugLabel && World)
 	{
 		// Bare text with no plate behind it: legible over a pale wall, invisible over a bright
 		// one. URammsDetectionWorldLabels is the version meant to be read.
