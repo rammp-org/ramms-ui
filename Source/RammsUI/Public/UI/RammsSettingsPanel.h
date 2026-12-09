@@ -123,6 +123,15 @@ public:
 	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
 	URammsSettingsSwitch* GetRoundPointsControl() const { return RoundPointsControl; }
 
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
+	URammsSettingsSlider* GetPointGrowControl() const { return PointGrowControl; }
+
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
+	URammsSettingsSlider* GetPointFadeStartControl() const { return PointFadeStartControl; }
+
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
+	URammsSettingsSlider* GetPointFadeLengthControl() const { return PointFadeLengthControl; }
+
 	/** Whether the point cloud rows are showing (they are while "Point cloud" is selected). */
 	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
 	bool ArePointRowsShown() const;
@@ -323,6 +332,15 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<URammsSettingsSwitch> RoundPointsControl;
+
+	UPROPERTY(Transient)
+	TObjectPtr<URammsSettingsSlider> PointGrowControl;
+
+	UPROPERTY(Transient)
+	TObjectPtr<URammsSettingsSlider> PointFadeStartControl;
+
+	UPROPERTY(Transient)
+	TObjectPtr<URammsSettingsSlider> PointFadeLengthControl;
 
 	/** The point cloud rows and their dividers, shown only for "Point cloud". */
 	UPROPERTY(Transient)

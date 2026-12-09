@@ -366,6 +366,16 @@ void URammsInteractionPanelBase::LayoutButtons(bool bForce)
 			AsVertical->SetHorizontalAlignment(HAlign_Fill);
 		}
 	}
+	// The gap above the rows, so a long message does not run down to the buttons; none without them.
+	const FMargin RowsPadding(0.0f, Sizes.Num() > 0 ? MessageButtonGap : 0.0f, 0.0f, 0.0f);
+	if (UVerticalBoxSlot* AsVertical = Cast<UVerticalBoxSlot>(ButtonRows->Slot))
+	{
+		AsVertical->SetPadding(RowsPadding);
+	}
+	else if (UHorizontalBoxSlot* AsHorizontal = Cast<UHorizontalBoxSlot>(ButtonRows->Slot))
+	{
+		AsHorizontal->SetPadding(RowsPadding);
+	}
 	for (UUserWidget* Button : Buttons)
 	{
 		Button->RemoveFromParent();

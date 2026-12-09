@@ -16,22 +16,54 @@ void URammsUserSettings::Save()
 	GConfig->Flush(false, GGameUserSettingsIni);
 }
 
+bool URammsUserSettings::UpgradeDefaults()
+{
+	if (DefaultsVersion >= CurrentDefaultsVersion)
+	{
+		return false;
+	}
+	bool bChanged = false;
+	auto Upgrade = [&bChanged](auto& Value, auto Old, auto New) {
+		if (Value == Old)
+		{
+			Value = New;
+			bChanged = true;
+		}
+	};
+	if (DefaultsVersion < 1)
+	{
+		// 1: the 3D depth limits and detail set (they were the scene's own), small square points.
+		Upgrade(PGMMaxEdgeStretchCM, -1.0f, 3.0f);
+		Upgrade(PGMMinDepthCM, -1.0f, 5.0f);
+		Upgrade(PGMMaxDepthCM, -1.0f, 300.0f);
+		Upgrade(PGMDecimation, -1, 1);
+		Upgrade(PointSizeCM, 2.0f, 0.75f);
+		Upgrade(bRoundPoints, true, false);
+	}
+	DefaultsVersion = CurrentDefaultsVersion;
+	return bChanged;
+}
+
 void URammsUserSettings::ResetToDefaults()
 {
+	DefaultsVersion = CurrentDefaultsVersion;
 	// Spelled out rather than copied from another object: this object IS the CDO (it holds the
 	// config), and a fresh one would copy the loaded values from it, not the declared defaults. Keep
 	// these in step with the initializers in the header.
 	ProjectionMethod = ERammsProjectionMethod::Depth3D;
 	bProjectionChosen = false;
-	PGMMaxEdgeStretchCM = -1.0f;
-	PGMMinDepthCM = -1.0f;
-	PGMMaxDepthCM = -1.0f;
-	PGMDecimation = -1;
+	PGMMaxEdgeStretchCM = 3.0f;
+	PGMMinDepthCM = 5.0f;
+	PGMMaxDepthCM = 300.0f;
+	PGMDecimation = 1;
 	bDepthViewLighting = false;
-	PointSizeCM = 2.0f;
+	PointSizeCM = 0.75f;
 	PointDecimation = 2;
 	PointColorMode = ERammsPointColorMode::Camera;
-	bRoundPoints = true;
+	bRoundPoints = false;
+	PointFadeStartCM = -1.0f;
+	PointFadeLengthCM = 100.0f;
+	PointSizeDistanceScale = 0.0f;
 	DetectionBoxHoldSeconds = -1.0f;
 	bFadeAgingDetectionBoxes = true;
 	bShowDetectionLabels = true;
@@ -70,7 +102,26 @@ const TArray<float>& URammsUserSettings::GetPGMStretchSteps()
 
 const TArray<float>& URammsUserSettings::GetPointSizeSteps()
 {
-	static const TArray<float> Steps = { 0.5f, 1.0f, 1.5f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 8.0f, 10.0f };
+	static const TArray<float> Steps = { 0.5f, 0.75f, 1.0f, 1.5f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 8.0f, 10.0f };
+	return Steps;
+}
+
+const TArray<float>& URammsUserSettings::GetPointFadeStartSteps()
+{
+	// "Off" last: it is the farthest a fade could start.
+	static const TArray<float> Steps = { 50.0f, 75.0f, 100.0f, 125.0f, 150.0f, 200.0f, 250.0f, 300.0f, 400.0f, 500.0f, 600.0f, 800.0f, -1.0f };
+	return Steps;
+}
+
+const TArray<float>& URammsUserSettings::GetPointFadeLengthSteps()
+{
+	static const TArray<float> Steps = { 10.0f, 25.0f, 50.0f, 75.0f, 100.0f, 150.0f, 200.0f, 300.0f, 400.0f, 500.0f };
+	return Steps;
+}
+
+const TArray<float>& URammsUserSettings::GetPointDistanceScaleSteps()
+{
+	static const TArray<float> Steps = { 0.0f, 0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f, 0.9f, 1.0f, 1.25f, 1.5f, 2.0f };
 	return Steps;
 }
 

@@ -61,6 +61,25 @@ struct RAMMSUI_API FRammsPointCloudStyle
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Point Cloud")
 	bool bRound = true;
 
+	/** Points farther than this from the depth camera (cm) thin out, until none are left at
+	 *  FadeEndCM. 0 or less: no fading. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Point Cloud", meta = (Units = "cm"))
+	float FadeStartCM = 0.0f;
+
+	/** Where the fade ends: no points from here on (cm from the depth camera). Must be past FadeStartCM. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Point Cloud", meta = (Units = "cm"))
+	float FadeEndCM = 0.0f;
+
+	/** How much a point grows with its distance from the depth camera: its width is
+	 *  SizeCM * (distance / ReferenceDistanceCM) ^ DistanceScale, so 0 not at all, 1 in step with
+	 *  the distance (as the camera's pixels do), 2 with its square. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Point Cloud", meta = (ClampMin = "0.0", UIMax = "2"))
+	float DistanceScale = 0.0f;
+
+	/** The distance from the depth camera at which a point is SizeCM wide, whatever DistanceScale is. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Point Cloud", meta = (ClampMin = "1.0", Units = "cm"))
+	float ReferenceDistanceCM = 100.0f;
+
 	/** The colour for ERammsPointColorMode::Solid. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Point Cloud")
 	FLinearColor SolidColor = FLinearColor(0.1f, 0.6f, 1.0f);

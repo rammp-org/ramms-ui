@@ -301,6 +301,13 @@ void URammsSettingsSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 		// A hand-edited or future ini value: one of ours instead of nothing selected.
 		Settings->ProjectionMethod = ERammsProjectionMethod::Depth3D;
 	}
+	if (Settings->DefaultsVersion < URammsUserSettings::CurrentDefaultsVersion)
+	{
+		// Saved under older defaults: those still at an old default take the new one (ApplyAll below
+		// pushes them), and the version is written so this happens once.
+		Settings->UpgradeDefaults();
+		Settings->Save();
+	}
 	if (URammsUISubsystem* UI = InWorld.GetSubsystem<URammsUISubsystem>())
 	{
 		UI->OnCustomUIEvent.AddUniqueDynamic(this, &URammsSettingsSubsystem::HandleCustomUIEvent);
@@ -610,6 +617,28 @@ void URammsSettingsSubsystem::SetRoundPoints(bool bRound)
 	URammsUserSettings::Get()->bRoundPoints = bRound;
 	ApplyPointCloud();
 	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, bRoundPoints));
+}
+
+void URammsSettingsSubsystem::SetPointFadeStart(float CM)
+{
+	// Negative: no fading.
+	URammsUserSettings::Get()->PointFadeStartCM = CM < 0.0f ? -1.0f : FMath::Max(1.0f, CM);
+	ApplyPointCloud();
+	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, PointFadeStartCM));
+}
+
+void URammsSettingsSubsystem::SetPointFadeLength(float CM)
+{
+	URammsUserSettings::Get()->PointFadeLengthCM = FMath::Max(1.0f, CM);
+	ApplyPointCloud();
+	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, PointFadeLengthCM));
+}
+
+void URammsSettingsSubsystem::SetPointSizeDistanceScale(float Scale)
+{
+	URammsUserSettings::Get()->PointSizeDistanceScale = FMath::Max(0.0f, Scale);
+	ApplyPointCloud();
+	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, PointSizeDistanceScale));
 }
 
 void URammsSettingsSubsystem::SetShowZoomButton(bool bShow)
@@ -1025,6 +1054,10 @@ void URammsSettingsSubsystem::ApplyPointCloud()
 		Style.Decimation = FMath::Clamp(Settings->PointDecimation, 1, 4);
 		Style.ColorMode = Settings->PointColorMode;
 		Style.bRound = Settings->bRoundPoints;
+		const bool bFade = Settings->PointFadeStartCM > 0.0f;
+		Style.FadeStartCM = bFade ? Settings->PointFadeStartCM : 0.0f;
+		Style.FadeEndCM = bFade ? Settings->PointFadeStartCM + FMath::Max(1.0f, Settings->PointFadeLengthCM) : 0.0f;
+		Style.DistanceScale = FMath::Max(0.0f, Settings->PointSizeDistanceScale);
 		It->SetPointCloudStyle(Style);
 	}
 }
@@ -1215,6 +1248,9 @@ void URammsSettingsSubsystem::MirrorToPropertyStore()
 	UI->SetPropertyAsInt(TEXT("Settings.PointDecimation"), Settings->PointDecimation);
 	UI->SetPropertyAsByte(TEXT("Settings.PointColorMode"), static_cast<uint8>(Settings->PointColorMode));
 	UI->SetPropertyAsBool(TEXT("Settings.RoundPoints"), Settings->bRoundPoints);
+	UI->SetPropertyAsFloat(TEXT("Settings.PointFadeStartCM"), Settings->PointFadeStartCM);
+	UI->SetPropertyAsFloat(TEXT("Settings.PointFadeLengthCM"), Settings->PointFadeLengthCM);
+	UI->SetPropertyAsFloat(TEXT("Settings.PointSizeDistanceScale"), Settings->PointSizeDistanceScale);
 	UI->SetPropertyAsFloat(TEXT("Settings.OrbitPointAheadCM"), Settings->OrbitPointAheadCM);
 	UI->SetPropertyAsBool(TEXT("Settings.Turntable"), Settings->bTurntable);
 	UI->SetPropertyAsFloat(TEXT("Settings.TurntableDegreesPerSecond"), Settings->TurntableDegreesPerSecond);

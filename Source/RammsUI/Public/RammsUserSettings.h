@@ -67,8 +67,8 @@ public:
 
 	// ── 3D depth (PGM) ──────────────────────────────────
 	// Sent as the OnPGMStretchChanged / OnPGMMinDepthChanged / OnPGMMaxDepthChanged UI events, which
-	// BP_MobileDisplayActor hands to its URammsCameraProjectionManager. Negative: the operator has not
-	// set it, and the scene keeps its own value (which the panel shows).
+	// BP_MobileDisplayActor hands to its URammsCameraProjectionManager. Negative: not set, and the
+	// scene keeps its own value (which the panel shows); the defaults below set all four.
 
 	/**
 	 * The longest edge, in cm, a triangle of the 3D depth mesh may have. Longer ones are dropped:
@@ -76,23 +76,23 @@ public:
 	 * behind it. Lower drops more of them and leaves more holes.
 	 */
 	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Projection", meta = (Units = "cm"))
-	float PGMMaxEdgeStretchCM = -1.0f;
+	float PGMMaxEdgeStretchCM = 3.0f;
 
 	/** Depth nearer than this (cm) is ignored by the 3D depth mesh. */
 	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Projection", meta = (Units = "cm"))
-	float PGMMinDepthCM = -1.0f;
+	float PGMMinDepthCM = 5.0f;
 
 	/** Depth farther than this (cm) is ignored by the 3D depth mesh. */
 	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Projection", meta = (Units = "cm"))
-	float PGMMaxDepthCM = -1.0f;
+	float PGMMaxDepthCM = 300.0f;
 
 	/**
 	 * The 3D depth mesh's detail: 1 a vertex on every depth pixel, 2 on every second in each
 	 * direction (a quarter of the work), up to 4. Pushed straight onto the projection managers
-	 * (SetDecimation). Negative: the operator has not set it, and the scene keeps its own.
+	 * (SetDecimation). Negative: not set, and the scene keeps its own.
 	 */
 	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Projection")
-	int32 PGMDecimation = -1;
+	int32 PGMDecimation = 1;
 
 	/**
 	 * Let the 3D depth view (mesh or point cloud) cast shadows and show in reflections, ray tracing
@@ -108,7 +108,7 @@ public:
 
 	/** Each point's width, in cm. */
 	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Point Cloud", meta = (ClampMin = "0.1", Units = "cm"))
-	float PointSizeCM = 2.0f;
+	float PointSizeCM = 0.75f;
 
 	/** Which depth pixels get a point: 1 every one, 2 every second in each direction, and so on. */
 	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Point Cloud", meta = (ClampMin = "1", ClampMax = "4"))
@@ -120,7 +120,26 @@ public:
 
 	/** Round points; off: square ones. */
 	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Point Cloud")
-	bool bRoundPoints = true;
+	bool bRoundPoints = false;
+
+	/**
+	 * Points farther than this from the depth camera (cm) start to fade out, thinning until none are
+	 * left PointFadeLengthCM beyond it. Negative: no fading.
+	 */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Point Cloud", meta = (Units = "cm"))
+	float PointFadeStartCM = -1.0f;
+
+	/** How far past PointFadeStartCM the points take to fade out entirely, in cm. */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Point Cloud", meta = (ClampMin = "1", Units = "cm"))
+	float PointFadeLengthCM = 100.0f;
+
+	/**
+	 * How much points grow with their distance from the depth camera: 0 every point PointSizeCM wide,
+	 * 1 in step with the distance (as the camera's pixels grow), 2 with its square; PointSizeCM is
+	 * the width at 1 m (FRammsPointCloudStyle::DistanceScale).
+	 */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Point Cloud", meta = (ClampMin = "0", UIMax = "2"))
+	float PointSizeDistanceScale = 0.0f;
 
 	// ── 3D detections ───────────────────────────────────
 
@@ -257,6 +276,20 @@ public:
 	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Zoom")
 	bool bDoubleTapDragZoom = true;
 
+	/**
+	 * Which defaults the saved values were written under. An ini from before a change of defaults
+	 * still holds the old ones (every value is written on save), so UpgradeDefaults moves any value
+	 * still at an old default to the new one, once. 0: written before this was kept.
+	 */
+	UPROPERTY(Config)
+	int32 DefaultsVersion = 0;
+
+	/** The current defaults' version (DefaultsVersion). */
+	static constexpr int32 CurrentDefaultsVersion = 1;
+
+	/** Values still at an older version's default to the current one; true if any changed (not saved). */
+	bool UpgradeDefaults();
+
 	/** Write the values to GameUserSettings.ini now. */
 	UFUNCTION(BlueprintCallable, Category = "Settings")
 	void Save();
@@ -274,6 +307,15 @@ public:
 
 	/** The steps of the panel's point size slider, in cm. */
 	static const TArray<float>& GetPointSizeSteps();
+
+	/** The point fade's start distances, in cm; -1 (no fading) last. */
+	static const TArray<float>& GetPointFadeStartSteps();
+
+	/** The point fade's lengths, in cm. */
+	static const TArray<float>& GetPointFadeLengthSteps();
+
+	/** The point size's distance scales (PointSizeDistanceScale). */
+	static const TArray<float>& GetPointDistanceScaleSteps();
 
 	/** The steps of the panel's orbit point slider, in cm. */
 	static const TArray<float>& GetOrbitPointAheadSteps();

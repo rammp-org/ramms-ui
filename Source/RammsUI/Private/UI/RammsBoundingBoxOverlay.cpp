@@ -108,6 +108,20 @@ static const FSlateBrush* GetCachedWhiteBrush()
 	return Brush;
 }
 
+/** A white rounded box with half-height ends (a pill), tinted by the draw call's colour. */
+static const FSlateBrush* GetCachedPillBrush()
+{
+	static FSlateBrush Brush = [] {
+		FSlateBrush B;
+		B.DrawAs = ESlateBrushDrawType::RoundedBox;
+		B.TintColor = FSlateColor(FLinearColor::White);
+		B.OutlineSettings.RoundingType = ESlateBrushRoundingType::HalfHeightRadius;
+		B.OutlineSettings.Width = 0.0f;
+		return B;
+	}();
+	return &Brush;
+}
+
 /** Lines ≤ this threshold use a single MakeLines call; thicker use MakeBox for clean joins */
 static constexpr float CornerFillThreshold = 2.0f;
 
@@ -900,9 +914,12 @@ void URammsBoundingBoxOverlay::DrawLabel(const FRammsBoundingBox& Box, const FLi
 	const TSharedRef<FSlateFontMeasure> FontMeasure = Renderer->GetFontMeasureService();
 	const FVector2D						TextSize = FontMeasure->Measure(LabelStr, CachedLabelFont);
 
+	// A pill, as the marker widgets' and the 3D labels' are: round ends half its height across, with
+	// the text kept clear of them.
 	const float LabelPad = 3.0f;
-	const float BgWidth = TextSize.X + LabelPad * 2.0f;
 	const float BgHeight = TextSize.Y + LabelPad * 2.0f;
+	const float EndPad = FMath::Max(LabelPad, BgHeight * 0.5f);
+	const float BgWidth = TextSize.X + EndPad * 2.0f;
 
 	// Position label above the box (shift up by label height)
 	const FVector2D BgPos(LabelPos.X, LabelPos.Y - BgHeight);
@@ -911,12 +928,12 @@ void URammsBoundingBoxOverlay::DrawLabel(const FRammsBoundingBox& Box, const FLi
 	FLinearColor BgColor(0.0f, 0.0f, 0.0f, LabelBackgroundOpacity);
 	FSlateDrawElement::MakeBox(OutDrawElements, LayerId,
 		Geom.ToPaintGeometry(FVector2D(BgWidth, BgHeight), FSlateLayoutTransform(BgPos)),
-		GetCachedWhiteBrush(),
+		GetCachedPillBrush(),
 		ESlateDrawEffect::None, BgColor);
 
 	// Draw text
 	FSlateDrawElement::MakeText(OutDrawElements, LayerId + 1,
-		Geom.ToPaintGeometry(TextSize, FSlateLayoutTransform(BgPos + FVector2D(LabelPad, LabelPad))),
+		Geom.ToPaintGeometry(TextSize, FSlateLayoutTransform(BgPos + FVector2D(EndPad, LabelPad))),
 		LabelStr, CachedLabelFont, ESlateDrawEffect::None, BoxColor);
 }
 

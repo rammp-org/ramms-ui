@@ -579,6 +579,12 @@ void URammsCameraProjectorComponent::UpdatePGMMaterialParams()
 		FLinearColor(FMath::Max(0.01f, PointCloud.SizeCM), FMath::Max(0.0f, PointCloud.MinPixels),
 			PointCloud.bRound ? 1.0f : 0.0f, static_cast<float>(PointCloud.ColorMode)));
 	PGMMaterialInstance->SetVectorParameterValue(FName("PointSolidColor"), PointCloud.SolidColor);
+	// The fade (start, end; end 0 for none) and the growth with distance, all from the depth camera.
+	const bool bFade = PointCloud.FadeStartCM > 0.0f && PointCloud.FadeEndCM > PointCloud.FadeStartCM;
+	PGMMaterialInstance->SetVectorParameterValue(
+		FName("PointDistance"),
+		FLinearColor(bFade ? PointCloud.FadeStartCM : 0.0f, bFade ? PointCloud.FadeEndCM : 0.0f,
+			FMath::Max(0.0f, PointCloud.DistanceScale), FMath::Max(1.0f, PointCloud.ReferenceDistanceCM)));
 	// The height ramp is above the robot (the owning actor's origin), so it holds wherever it drives.
 	const float OriginZ = GetOwner() ? static_cast<float>(GetOwner()->GetActorLocation().Z) : 0.0f;
 	PGMMaterialInstance->SetVectorParameterValue(
