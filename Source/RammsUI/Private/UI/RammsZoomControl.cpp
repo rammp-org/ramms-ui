@@ -19,6 +19,7 @@
 #include "Framework/Application/SlateApplication.h"
 #include "RammsCameraZoom.h"
 #include "RammsSettingsTheme.h"
+#include "UI/RammsHudCorner.h"
 #include "UI/RammsInteractionPanelBase.h"
 #include "UI/RammsSettingsButton.h"
 #include "UObject/UObjectIterator.h"
@@ -299,75 +300,18 @@ void URammsZoomControl::PlaceIn(UPanelWidget* Parent, UWidget* Child, const FMar
 
 void URammsZoomControl::FindNeighbours()
 {
-	UWorld* World = GetWorld();
-	Panels.Reset();
-	for (TObjectIterator<URammsInteractionPanelBase> It; It; ++It)
-	{
-		if (!It->IsTemplate() && It->GetWorld() == World)
-		{
-			Panels.Add(*It);
-		}
-	}
-	TopBar = nullptr;
-	for (TObjectIterator<URammsSettingsButton> It; It; ++It)
-	{
-		if (!It->IsTemplate() && It->GetWorld() == World)
-		{
-			TopBar = *It;
-			break;
-		}
-	}
+	RammsHudCorner::FindNeighbours(GetWorld(), Panels, TopBar);
 }
 
 float URammsZoomControl::MeasureTopLimit(const FGeometry& MyGeometry) const
 {
-	// The settings gear fills the top bar's height: under it is where the bar ends.
-	if (const UWidget* Gear = TopBar.Get())
-	{
-		if (Gear->IsVisible() && Gear->GetCachedWidget().IsValid())
-		{
-			const FSlateRect Rect = Gear->GetTickSpaceGeometry().GetRenderBoundingRect();
-			const float		 BarBottom = static_cast<float>(MyGeometry.AbsoluteToLocal(Rect.GetBottomRight()).Y);
-			if (BarBottom > 0.0f && BarBottom < MyGeometry.GetLocalSize().Y * 0.5f)
-			{
-				return BarBottom + Gap;
-			}
-		}
-	}
-	return TopReserve;
+	return RammsHudCorner::MeasureTopLimit(TopBar.Get(), MyGeometry, Gap, TopReserve);
 }
 
 void URammsZoomControl::PlaceClearOfPanels(const FGeometry& MyGeometry)
 {
-	const FVector2D Size = MyGeometry.GetLocalSize();
-	float			Bottom = BottomMargin;
-	// Where the button is when nothing is in its way.
-	const float ButtonLeft = static_cast<float>(Size.X) - EdgeMargin - ButtonSize;
-	const float ButtonRight = static_cast<float>(Size.X) - EdgeMargin;
-	const float ButtonTop = static_cast<float>(Size.Y) - BottomMargin - ButtonSize;
-	const float ButtonBottom = static_cast<float>(Size.Y) - BottomMargin;
-	for (const TWeakObjectPtr<URammsInteractionPanelBase>& Weak : Panels)
-	{
-		const URammsInteractionPanelBase* Panel = Weak.Get();
-		if (!Panel || !Panel->IsShowing())
-		{
-			continue;
-		}
-		// Where it is drawn, its entrance animation included.
-		const FSlateRect Rect = Panel->GetTickSpaceGeometry().GetRenderBoundingRect();
-		const FVector2D	 TopLeft = MyGeometry.AbsoluteToLocal(Rect.GetTopLeft());
-		const FVector2D	 BottomRight = MyGeometry.AbsoluteToLocal(Rect.GetBottomRight());
-		if (TopLeft.X >= ButtonRight || BottomRight.X <= ButtonLeft || TopLeft.Y >= ButtonBottom || BottomRight.Y <= ButtonTop)
-		{
-			continue; // not where the button would be
-		}
-		// Above the panel, and no higher than under the top bar: a panel taller than that is covered at
-		// its top edge, which is its title, and not at its buttons.
-		const float Above = static_cast<float>(Size.Y - TopLeft.Y) + Gap;
-		Bottom = FMath::Max(Bottom, FMath::Min(Above, static_cast<float>(Size.Y) - TopLimit - ButtonSize));
-	}
 	// Moved there by Relayout, which runs when it changes.
-	BottomOffset = Bottom;
+	BottomOffset = RammsHudCorner::BottomClearOfPanels(Panels, MyGeometry, true, EdgeMargin, BottomMargin, ButtonSize, Gap, TopLimit);
 }
 
 void URammsZoomControl::Relayout(float Height)

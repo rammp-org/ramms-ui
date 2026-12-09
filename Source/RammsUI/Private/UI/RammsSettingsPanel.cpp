@@ -546,6 +546,17 @@ void URammsSettingsPanel::BuildContent(UVerticalBox* Sections)
 	// ── 3D view: where the camera turns around
 	{
 		UVerticalBox* Section = AddSection(Sections, LOCTEXT("ViewSection", "3D view"));
+		ViewButtonControl = WidgetTree->ConstructWidget<URammsSettingsSwitch>(URammsSettingsSwitch::StaticClass());
+		ViewButtonControl->OnChanged.AddWeakLambda(this, [this](bool bOn) {
+			if (URammsSettingsSubsystem* Settings = URammsSettingsSubsystem::Get(this))
+			{
+				Settings->SetShowViewButton(bOn);
+			}
+		});
+		AddRow(Section, LOCTEXT("ViewButtonTitle", "View button"),
+			LOCTEXT("ViewButtonDesc", "A button at the bottom left of the 3D view that opens a menu of views around the chair: in front, over the shoulder, overhead, the 3D orbit view and more."),
+			ViewButtonControl, false);
+
 		OrbitPointControl = WidgetTree->ConstructWidget<URammsSettingsSlider>(URammsSettingsSlider::StaticClass());
 		OrbitPointControl->Setup(URammsUserSettings::GetOrbitPointAheadSteps(), [](float CM) {
 			if (FMath::IsNearlyZero(CM))
@@ -685,6 +696,21 @@ void URammsSettingsPanel::BuildContent(UVerticalBox* Sections)
 			AddStatusRow(Section, Row.Title);
 		}
 		RefreshConnections();
+	}
+
+	// ── Debugging
+	{
+		UVerticalBox* Section = AddSection(Sections, LOCTEXT("DebuggingSection", "Debugging"));
+		CameraPosesControl = WidgetTree->ConstructWidget<URammsSettingsSwitch>(URammsSettingsSwitch::StaticClass());
+		CameraPosesControl->OnChanged.AddWeakLambda(this, [this](bool bOn) {
+			if (URammsSettingsSubsystem* Settings = URammsSettingsSubsystem::Get(this))
+			{
+				Settings->SetShowCameraPoses(bOn);
+			}
+		});
+		AddRow(Section, LOCTEXT("CameraPosesTitle", "Camera positions"),
+			LOCTEXT("CameraPosesDesc", "Marks where each camera's position from the robot puts it on the chair: its direction, its view, and its name and place in metres (x forward, y left, z up). For checking the cameras' transforms."),
+			CameraPosesControl, false);
 	}
 
 	// ── About
@@ -1175,6 +1201,14 @@ void URammsSettingsPanel::SyncFromSettings(bool bInstant)
 	if (ZoomButtonControl)
 	{
 		ZoomButtonControl->SetIsOn(Settings->bShowZoomButton, bInstant);
+	}
+	if (CameraPosesControl)
+	{
+		CameraPosesControl->SetIsOn(Settings->bShowCameraPoses, bInstant);
+	}
+	if (ViewButtonControl)
+	{
+		ViewButtonControl->SetIsOn(Settings->bShowViewButton, bInstant);
 	}
 	if (ZoomGestureControl)
 	{

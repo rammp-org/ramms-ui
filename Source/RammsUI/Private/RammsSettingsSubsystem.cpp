@@ -21,8 +21,10 @@
 #include "Containers/Ticker.h"
 #include "TimerManager.h"
 #include "Types/ReflectionMetadata.h"
+#include "UI/RammsCameraPoseDebug.h"
 #include "UI/RammsDetectionWorldLabels.h"
 #include "UI/RammsSettingsPanel.h"
+#include "UI/RammsViewControl.h"
 #include "UI/RammsZoomControl.h"
 #include "UObject/UObjectIterator.h"
 #include "Widgets/SViewport.h"
@@ -337,6 +339,16 @@ void URammsSettingsSubsystem::Deinitialize()
 		ZoomControl->RemoveFromParent();
 		ZoomControl = nullptr;
 	}
+	if (ViewControl)
+	{
+		ViewControl->RemoveFromParent();
+		ViewControl = nullptr;
+	}
+	if (CameraPoseDebug)
+	{
+		CameraPoseDebug->RemoveFromParent();
+		CameraPoseDebug = nullptr;
+	}
 	// The interface size lives on a global object. Put the project's own back when the last world
 	// using it goes, so leaving a PIE session does not leave the editor's widget previews and the
 	// next session at the operator's size, and forget it, so an edit to it between sessions counts.
@@ -641,6 +653,20 @@ void URammsSettingsSubsystem::SetPointSizeDistanceScale(float Scale)
 	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, PointSizeDistanceScale));
 }
 
+void URammsSettingsSubsystem::SetShowViewButton(bool bShow)
+{
+	URammsUserSettings::Get()->bShowViewButton = bShow;
+	ApplyViewButton();
+	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, bShowViewButton));
+}
+
+void URammsSettingsSubsystem::SetShowCameraPoses(bool bShow)
+{
+	URammsUserSettings::Get()->bShowCameraPoses = bShow;
+	ApplyCameraPoses();
+	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, bShowCameraPoses));
+}
+
 void URammsSettingsSubsystem::SetShowZoomButton(bool bShow)
 {
 	URammsUserSettings::Get()->bShowZoomButton = bShow;
@@ -761,6 +787,8 @@ void URammsSettingsSubsystem::ResetToDefaults()
 	ApplyDisplay();
 	ApplyBackground();
 	ApplyZoom();
+	ApplyViewButton();
+	ApplyCameraPoses();
 	ApplyPlaneSize();
 	Changed(NAME_None);
 }
@@ -789,6 +817,8 @@ void URammsSettingsSubsystem::ApplyAll()
 	ApplyDisplay();
 	ApplyBackground();
 	ApplyZoom();
+	ApplyViewButton();
+	ApplyCameraPoses();
 	ApplyPlaneSize();
 	MirrorToPropertyStore();
 }
@@ -1113,6 +1143,70 @@ void URammsSettingsSubsystem::ApplyZoom()
 	}
 }
 
+void URammsSettingsSubsystem::ApplyViewButton()
+{
+	if (ViewControl && !ViewControl->IsInViewport())
+	{
+		// Taken off the viewport by something else (RemoveAllWidgets).
+		ViewControl = nullptr;
+	}
+	if (!URammsUserSettings::Get()->bShowViewButton)
+	{
+		if (ViewControl)
+		{
+			ViewControl->RemoveFromParent();
+			ViewControl = nullptr;
+		}
+		return;
+	}
+	if (ViewControl)
+	{
+		return;
+	}
+	APlayerController* PC = FindPlayerController();
+	if (!PC)
+	{
+		return;
+	}
+	ViewControl = CreateWidget<URammsViewControl>(PC, URammsViewControl::StaticClass());
+	if (ViewControl)
+	{
+		ViewControl->AddToViewport(ViewControlZOrder);
+	}
+}
+
+void URammsSettingsSubsystem::ApplyCameraPoses()
+{
+	if (CameraPoseDebug && !CameraPoseDebug->IsInViewport())
+	{
+		// Taken off the viewport by something else (RemoveAllWidgets).
+		CameraPoseDebug = nullptr;
+	}
+	if (!URammsUserSettings::Get()->bShowCameraPoses)
+	{
+		if (CameraPoseDebug)
+		{
+			CameraPoseDebug->RemoveFromParent();
+			CameraPoseDebug = nullptr;
+		}
+		return;
+	}
+	if (CameraPoseDebug)
+	{
+		return;
+	}
+	APlayerController* PC = FindPlayerController();
+	if (!PC)
+	{
+		return;
+	}
+	CameraPoseDebug = CreateWidget<URammsCameraPoseDebug>(PC, URammsCameraPoseDebug::StaticClass());
+	if (CameraPoseDebug)
+	{
+		CameraPoseDebug->AddToViewport(CameraPoseDebugZOrder);
+	}
+}
+
 bool URammsSettingsSubsystem::ShouldPush(FName SettingName, bool bIsDefault) const
 {
 	return !bIsDefault || Touched.Contains(SettingName);
@@ -1257,6 +1351,8 @@ void URammsSettingsSubsystem::MirrorToPropertyStore()
 	UI->SetPropertyAsFloat(TEXT("Settings.EllipsoidTopHeightCM"), Settings->EllipsoidTopHeightCM);
 	UI->SetPropertyAsFloat(TEXT("Settings.PlaneSizeCM"), Settings->PlaneSizeCM);
 	UI->SetPropertyAsBool(TEXT("Settings.ShowZoomButton"), Settings->bShowZoomButton);
+	UI->SetPropertyAsBool(TEXT("Settings.ShowViewButton"), Settings->bShowViewButton);
+	UI->SetPropertyAsBool(TEXT("Settings.ShowCameraPoses"), Settings->bShowCameraPoses);
 	UI->SetPropertyAsBool(TEXT("Settings.DoubleTapDragZoom"), Settings->bDoubleTapDragZoom);
 	UI->SetPropertyAsBool(TEXT("Settings.TapOffToDeselect"), Settings->bTapOffToDeselect);
 	UI->SetPropertyAsBool(TEXT("Settings.RobotControlsCameraOverlay"), Settings->bRobotControlsCameraOverlay);

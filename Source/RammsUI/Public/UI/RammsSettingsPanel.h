@@ -180,6 +180,12 @@ public:
 	URammsSettingsSwitch* GetZoomButtonControl() const { return ZoomButtonControl; }
 
 	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
+	URammsSettingsSwitch* GetViewButtonControl() const { return ViewButtonControl; }
+
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
+	URammsSettingsSwitch* GetCameraPosesControl() const { return CameraPosesControl; }
+
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
 	URammsSettingsSwitch* GetZoomGestureControl() const { return ZoomGestureControl; }
 
 	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
@@ -348,6 +354,12 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<URammsSettingsSwitch> ZoomButtonControl;
+
+	UPROPERTY(Transient)
+	TObjectPtr<URammsSettingsSwitch> ViewButtonControl;
+
+	UPROPERTY(Transient)
+	TObjectPtr<URammsSettingsSwitch> CameraPosesControl;
 
 	UPROPERTY(Transient)
 	TObjectPtr<URammsSettingsSwitch> ZoomGestureControl;

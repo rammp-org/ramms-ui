@@ -77,6 +77,8 @@ void URammsUserSettings::ResetToDefaults()
 	bMapTwoSided = false;
 	EllipsoidTopHeightCM = 100.0f;
 	PlaneSizeCM = 1000.0f;
+	bShowViewButton = true;
+	bShowCameraPoses = false;
 	bShowZoomButton = true;
 	bDoubleTapDragZoom = true;
 	bTapOffToDeselect = true;
