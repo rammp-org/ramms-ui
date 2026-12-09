@@ -148,6 +148,18 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
 	void SetRoundPoints(bool bRound);
 
+	/** Where far points start to fade out, in cm from the depth camera; negative: no fading. */
+	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
+	void SetPointFadeStart(float CM);
+
+	/** How far past its start the point fade takes to leave no points, in cm. */
+	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
+	void SetPointFadeLength(float CM);
+
+	/** How much points grow with their distance from the depth camera: 0 not at all, 1 in step with it. */
+	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
+	void SetPointSizeDistanceScale(float Scale);
+
 	/** How far in front of the wheelchair the 3D view's camera orbits, in cm (0 or more). */
 	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
 	void SetOrbitPointAhead(float CM);

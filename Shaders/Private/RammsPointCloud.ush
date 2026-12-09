@@ -20,6 +20,10 @@
 //   PointSolidColor (Vector4)  — the colour for colour mode 3
 //   PointColorRange (Vector4)  — float4(distanceMinCM, distanceMaxCM, heightMinZ, heightMaxZ):
 //                                the height ramp in world Z (C++ adds the robot's own Z)
+//   PointDistance   (Vector4)  — float4(fadeStartCM, fadeEndCM (0: no fade), sizeScale, referenceCM):
+//                                distances from the depth camera (the projection point, not the
+//                                viewer). Past fadeStart points thin out, none left at fadeEnd; a
+//                                point's size is scaled by (distance / referenceCM) ^ sizeScale.
 //
 // Colour modes: 0 the camera image, 1 distance from the depth camera, 2 world height, 3 solid.
 
@@ -34,6 +38,16 @@ float RammsPC_DepthAt(float2 UV, Texture2D DepthTex, float2 DepthImageSize, floa
 	PixelXY = float2(Texel);
 	float DepthCM = RammsPGM_LoadDepthCM(DepthTex, Texel, DepthUnnorm, DepthConfig.x);
 	return RammsPGM_IsValidDepth(DepthCM, DepthConfig) ? DepthCM : -1.0;
+}
+
+// A stable value in [0, 1) for a depth pixel: which points a fade drops first. Per point rather than
+// per screen pixel, so a fading cloud thins out instead of shimmering (there is no temporal AA here
+// to smooth a screen-space dither).
+float RammsPC_Hash(float2 PixelXY)
+{
+	float3 P = frac(float3(PixelXY.xyx) * float3(0.1031, 0.1030, 0.0973));
+	P += dot(P, P.yzx + 33.33);
+	return frac((P.x + P.y) * P.z);
 }
 
 // ── World Position Offset (vertex shader) ───────────────────────────
@@ -52,7 +66,7 @@ float3 RammsPC_WorldPositionOffset(
 	Texture2D DepthTex, float4 Intrinsics, float2 DepthImageSize, float4 DepthConfig, float DepthUnnorm,
 	float3 LocalX, float3 LocalY, float3 LocalZ,
 	float3 ViewRight, float3 ViewUp, float3 ToViewer,
-	float2 TanHalfFOV, float2 ViewSize, float4 PointSize)
+	float2 TanHalfFOV, float2 ViewSize, float4 PointSize, float4 PointDistance)
 {
 	float2 PixelXY;
 	float DepthCM = RammsPC_DepthAt(UV, DepthTex, DepthImageSize, DepthConfig, DepthUnnorm, PixelXY);
@@ -63,12 +77,27 @@ float3 RammsPC_WorldPositionOffset(
 
 	float3 Cam = RammsPGM_Deproject(PixelXY, DepthCM, Intrinsics);
 	float3 Centre = Cam.x * LocalX + Cam.y * LocalY + Cam.z * LocalZ;
+	float FromCamera = length(Cam);
 
-	// Size: PointSize.x cm, but never under PointSize.y pixels on screen, so far points don't
-	// vanish between pixels.
+	// The fade: from its start the points thin out, each dropped once the fade passes its hash, so
+	// fewer are left the farther out, and none from its end.
+	float Keep = 1.0;
+	if (PointDistance.y > PointDistance.x)
+	{
+		Keep = 1.0 - saturate((FromCamera - PointDistance.x) / (PointDistance.y - PointDistance.x));
+		if (Keep <= RammsPC_Hash(PixelXY))
+		{
+			return asfloat(0x7FC00000).xxx;
+		}
+	}
+
+	// Size: PointSize.x cm at the reference distance, grown with the distance from the depth camera
+	// by PointDistance.z, but never under PointSize.y pixels on screen, so far points don't vanish
+	// between pixels. Points that survive the fade shrink a little as it goes on, so its edge is soft.
+	float Grow = pow(max(FromCamera / max(PointDistance.w, 1.0), 1e-3), clamp(PointDistance.z, 0.0, 2.0));
 	float Distance = max(length(Centre - ToViewer), 1.0);
 	float CMPerPixel = 2.0 * Distance * max(TanHalfFOV.y, 1e-4) / max(ViewSize.y, 1.0);
-	float Size = max(PointSize.x, PointSize.y * CMPerPixel);
+	float Size = max(PointSize.x * Grow, PointSize.y * CMPerPixel) * lerp(0.5, 1.0, Keep);
 
 	return Centre + (Corner.x * normalize(ViewRight) + Corner.y * normalize(ViewUp)) * (0.5 * Size);
 }

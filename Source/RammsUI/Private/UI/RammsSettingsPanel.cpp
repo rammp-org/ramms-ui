@@ -39,16 +39,33 @@ using namespace RammsSettingsTheme;
 namespace RammsSettingsPanelPrivate
 {
 	/** The interface sizes the slider steps through. */
-	/** A depth in cm as the panel writes it: "5 cm" below a metre, "1.5 m" from there. */
+	/** A depth in cm as the panel writes it: "5 cm" below a metre, "1.5 m" from there ("0.75 cm"
+	 *  under a centimetre). */
 	static FText DepthText(float CM)
 	{
 		FNumberFormattingOptions Options;
-		Options.MaximumFractionalDigits = 1;
+		Options.MaximumFractionalDigits = CM < 1.0f ? 2 : 1;
 		if (CM >= 100.0f)
 		{
 			return FText::Format(LOCTEXT("DepthMetres", "{0} m"), FText::AsNumber(CM / 100.0f, &Options));
 		}
 		return FText::Format(LOCTEXT("DepthCentimetres", "{0} cm"), FText::AsNumber(CM, &Options));
+	}
+
+	/** The point fade's start: "Off" for none, else a distance. */
+	static FText FadeStartText(float CM)
+	{
+		return CM < 0.0f ? LOCTEXT("FadeOff", "Off") : DepthText(CM);
+	}
+
+	/** How much points grow with distance, as a percentage; "Off" for none. */
+	static FText DistanceScaleText(float Scale)
+	{
+		if (Scale <= 0.0f)
+		{
+			return LOCTEXT("GrowOff", "Off");
+		}
+		return FText::Format(LOCTEXT("GrowPercent", "{0}%"), FText::AsNumber(FMath::RoundToInt(Scale * 100.0f)));
 	}
 
 	static TArray<float> ScaleSteps()
@@ -418,6 +435,35 @@ void URammsSettingsPanel::BuildContent(UVerticalBox* Sections)
 		});
 		PointRows.Append(AddRow(Section, LOCTEXT("RoundPointsTitle", "Round points"),
 			LOCTEXT("RoundPointsDesc", "Off draws square points, which cover a little more and look blockier up close."), RoundPointsControl, false));
+
+		PointGrowControl = WidgetTree->ConstructWidget<URammsSettingsSlider>(URammsSettingsSlider::StaticClass());
+		PointGrowControl->Setup(URammsUserSettings::GetPointDistanceScaleSteps(), [](float Scale) { return RammsSettingsPanelPrivate::DistanceScaleText(Scale); });
+		PointGrowControl->OnCommitted.AddWeakLambda(this, [this](float Scale) {
+			if (URammsSettingsSubsystem* Settings = URammsSettingsSubsystem::Get(this))
+			{
+				Settings->SetPointSizeDistanceScale(Scale);
+			}
+		});
+		PointRows.Append(AddRow(Section, LOCTEXT("PointGrowTitle", "Grow far points"),
+			LOCTEXT("PointGrowDesc", "Draws points farther from the camera larger, and nearer ones smaller; the point size is their size at 1 m. At 100% they grow in step with distance, as the camera's pixels do, so far surfaces fill in like near ones. Applies when you let go."),
+			PointGrowControl, true));
+
+		PointFadeStartControl = WidgetTree->ConstructWidget<URammsSettingsSlider>(URammsSettingsSlider::StaticClass());
+		PointFadeStartControl->Setup(URammsUserSettings::GetPointFadeStartSteps(), [](float CM) { return RammsSettingsPanelPrivate::FadeStartText(CM); });
+		PointFadeStartControl->OnCommitted.AddWeakLambda(this, [this](float CM) {
+			if (URammsSettingsSubsystem* Settings = URammsSettingsSubsystem::Get(this))
+			{
+				Settings->SetPointFadeStart(CM);
+			}
+		});
+		PointRows.Append(AddRow(Section, LOCTEXT("PointFadeStartTitle", "Fade points beyond"),
+			LOCTEXT("PointFadeStartDesc", "Points farther than this from the camera thin out, until none are left. Off shows them all, out to the farthest depth. Applies when you let go."),
+			PointFadeStartControl, true));
+
+		PointFadeLengthControl = MakePGMSlider(URammsUserSettings::GetPointFadeLengthSteps(), [](URammsSettingsSubsystem* Settings, float CM) { Settings->SetPointFadeLength(CM); });
+		PointRows.Append(AddRow(Section, LOCTEXT("PointFadeLengthTitle", "Fade over"),
+			LOCTEXT("PointFadeLengthDesc", "How far past the fade's start the points take to disappear. Shorter is a sharper edge. Applies when you let go."),
+			PointFadeLengthControl, true));
 	}
 
 	// ── 3D detections
@@ -1074,6 +1120,18 @@ void URammsSettingsPanel::SyncFromSettings(bool bInstant)
 	if (RoundPointsControl)
 	{
 		RoundPointsControl->SetIsOn(Settings->bRoundPoints, bInstant);
+	}
+	if (PointGrowControl)
+	{
+		PointGrowControl->SetValue(Settings->PointSizeDistanceScale);
+	}
+	if (PointFadeStartControl)
+	{
+		PointFadeStartControl->SetValue(Settings->PointFadeStartCM);
+	}
+	if (PointFadeLengthControl)
+	{
+		PointFadeLengthControl->SetValue(Settings->PointFadeLengthCM);
 	}
 	if (OrbitPointControl)
 	{

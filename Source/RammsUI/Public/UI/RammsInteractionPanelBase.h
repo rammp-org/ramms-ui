@@ -157,6 +157,10 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Panel|Buttons", meta = (ClampMin = "0"))
 	float RowGap = 12.0f;
 
+	/** Space above the buttons, between them and the message (or the progress bar), while there are any. */
+	UPROPERTY(EditAnywhere, Category = "Panel|Buttons", meta = (ClampMin = "0"))
+	float MessageButtonGap = 24.0f;
+
 	/** A title longer than one line is wrapped onto up to this many; longer still, it scrolls on one line. */
 	UPROPERTY(EditAnywhere, Category = "Panel|Title", meta = (ClampMin = "1"))
 	int32 MaxTitleLines = 2;
