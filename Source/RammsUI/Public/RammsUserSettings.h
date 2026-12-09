@@ -261,6 +261,24 @@ public:
 	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Projection", meta = (ClampMin = "100", UIMax = "3000", Units = "cm"))
 	float PlaneSizeCM = 1000.0f;
 
+	// ── Views ───────────────────────────────────────────
+
+	/**
+	 * A view button at the bottom left of the 3D scene, which opens a menu of the ready-made views
+	 * around the chair (URammsViewControl). Shown while the world has views (IRammsVirtualViews).
+	 */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Views")
+	bool bShowViewButton = true;
+
+	// ── Debugging ───────────────────────────────────────
+
+	/**
+	 * Mark where each camera's received transform puts it on the chair: its axes, its view and its
+	 * name and position (URammsCameraPoseDebug). For checking the robot's camera extrinsics.
+	 */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Debugging")
+	bool bShowCameraPoses = false;
+
 	// ── Zoom ────────────────────────────────────────────
 
 	/**

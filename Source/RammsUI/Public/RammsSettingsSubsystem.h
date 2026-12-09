@@ -16,7 +16,9 @@
 //   - interface size: UUserInterfaceSettings::ApplicationScale, which the game viewport's DPI scale
 //     is multiplied by every frame, so the whole UI resizes at once;
 //   - the zoom button: a URammsZoomControl on the viewport, which this owns, like the panel.
-//     Double-tap-and-drag zoom is read by URammsWorldTapLayer as it happens.
+//     Double-tap-and-drag zoom is read by URammsWorldTapLayer as it happens;
+//   - the view button (URammsViewControl) and the camera positions marker (URammsCameraPoseDebug):
+//     on the viewport the same way, while their settings are on.
 // Every value is also mirrored into URammsUISubsystem's property store under "Settings.<Name>", so a
 // Blueprint can read one without knowing this class.
 //
@@ -37,6 +39,8 @@ class APlayerController;
 class URammsCameraProjectionManager;
 class URammsSettingsPanel;
 class URammsZoomControl;
+class URammsViewControl;
+class URammsCameraPoseDebug;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnRammsSettingChanged, FName, SettingName);
 
@@ -187,6 +191,13 @@ public:
 	void SetShowZoomButton(bool bShow);
 
 	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
+	void SetShowViewButton(bool bShow);
+
+	/** Mark where each camera's received transform puts it (URammsCameraPoseDebug). */
+	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
+	void SetShowCameraPoses(bool bShow);
+
+	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
 	void SetDoubleTapDragZoom(bool bEnable);
 
 	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
@@ -231,6 +242,20 @@ public:
 
 	/** Viewport Z-order of the zoom button: above the HUD (0), below the panel. */
 	static constexpr int32 ZoomControlZOrder = 100;
+
+	/** The view button, while it is on the viewport. */
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
+	URammsViewControl* GetViewControl() const { return ViewControl; }
+
+	/** Viewport Z-order of the view button: as the zoom button's. */
+	static constexpr int32 ViewControlZOrder = 100;
+
+	/** The camera positions marker, while it is on the viewport. */
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
+	URammsCameraPoseDebug* GetCameraPoseDebug() const { return CameraPoseDebug; }
+
+	/** Viewport Z-order of the camera positions' labels: over the HUD's scene, under its buttons. */
+	static constexpr int32 CameraPoseDebugZOrder = 90;
 
 	/**
 	 * Apply the operator's settings to one object that started after they were applied: called by
@@ -282,6 +307,12 @@ private:
 	/** Put the zoom button on the viewport, or take it off, as the setting says. */
 	void ApplyZoom();
 
+	/** Put the view button on the viewport, or take it off, as the setting says. */
+	void ApplyViewButton();
+
+	/** Put the camera positions marker on the viewport, or take it off, as the setting says. */
+	void ApplyCameraPoses();
+
 	/** Size every ProjectionPlaneTag mesh in the world to the Plane size setting. */
 	void ApplyPlaneSize();
 
@@ -311,6 +342,12 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<URammsZoomControl> ZoomControl;
+
+	UPROPERTY(Transient)
+	TObjectPtr<URammsViewControl> ViewControl;
+
+	UPROPERTY(Transient)
+	TObjectPtr<URammsCameraPoseDebug> CameraPoseDebug;
 
 	/** The scene's own 3D depth limits (stretch, min, max), taken before the first push: what a reset
 	 *  puts back. */
