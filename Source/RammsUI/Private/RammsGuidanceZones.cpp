@@ -1,6 +1,10 @@
 #include "RammsGuidanceZones.h"
 
 #include "Components/LineBatchComponent.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/MaterialInterface.h"
+#include "ProceduralMeshComponent.h"
+#include "UObject/ConstructorHelpers.h"
 #include "Dom/JsonObject.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -13,6 +17,30 @@
 DEFINE_LOG_CATEGORY_STATIC(LogRammsZones, Log, All);
 
 TArray<TWeakObjectPtr<ARammsGuidanceZones>> ARammsGuidanceZones::Live;
+
+/** The effects of every zone this tick, as one mesh section: vertices in the world, colours with alpha. */
+struct FRammsZoneMesh
+{
+	TArray<FVector>		 Vertices;
+	TArray<int32>		 Triangles;
+	TArray<FLinearColor> Colours;
+
+	void Quad(const FVector& A, const FVector& B, const FVector& C, const FVector& D,
+		const FLinearColor& CA, const FLinearColor& CB, const FLinearColor& CC, const FLinearColor& CD)
+	{
+		const int32 I = Vertices.Num();
+		Vertices.Append({ A, B, C, D });
+		Colours.Append({ CA, CB, CC, CD });
+		Triangles.Append({ I, I + 1, I + 2, I, I + 2, I + 3 });
+	}
+
+	/** A flat strip on the floor from A to B, Width wide. */
+	void Strip(const FVector& A, const FVector& B, float Width, const FLinearColor& Colour)
+	{
+		const FVector Across = FVector::CrossProduct((B - A).GetSafeNormal(), FVector::UpVector) * (Width * 0.5f);
+		Quad(A - Across, B - Across, B + Across, A + Across, Colour, Colour, Colour, Colour);
+	}
+};
 
 namespace RammsGuidanceZones
 {
@@ -219,6 +247,23 @@ ARammsGuidanceZones::ARammsGuidanceZones()
 	Lines->SetGenerateOverlapEvents(false);
 	Lines->SetCastShadow(false);
 	Lines->bCalculateAccurateBounds = true;
+
+	Effects = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("Effects"));
+	Effects->SetupAttachment(RootComponent);
+	// Its vertices are built in the world, so it stays at the world's origin wherever the actor is.
+	Effects->SetUsingAbsoluteLocation(true);
+	Effects->SetUsingAbsoluteRotation(true);
+	Effects->SetUsingAbsoluteScale(true);
+	Effects->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Effects->SetGenerateOverlapEvents(false);
+	Effects->SetCastShadow(false);
+	Effects->bUseAsyncCooking = false;
+	Effects->SetReceivesDecals(false);
+
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Glow(TEXT("/RammsUI/Materials/M_ZoneGlow.M_ZoneGlow"));
+	EffectMaterial = Glow.Object;
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Behind(TEXT("/RammsUI/Materials/M_ZoneGlowHidden.M_ZoneGlowHidden"));
+	HiddenMaterial = Behind.Object;
 }
 
 void ARammsGuidanceZones::BeginPlay()
@@ -405,18 +450,45 @@ void ARammsGuidanceZones::Tick(float DeltaSeconds)
 		return;
 	}
 	Lines->Flush();
-	if (!bDrawZones)
+	FRammsZoneMesh Mesh;
+	FRammsZoneMesh Hidden;
+	if (bDrawZones)
 	{
-		return;
-	}
-	const UWorld* World = GetWorld();
-	const double  Time = World ? World->GetRealTimeSeconds() : 0.0;
-	for (const FRammsGuidanceZone& Zone : GetZones())
-	{
-		FTransform ZoneWorld;
-		if (ResolveZone(Zone, ZoneWorld))
+		const UWorld* World = GetWorld();
+		const double  Time = World ? World->GetRealTimeSeconds() : 0.0;
+		for (const FRammsGuidanceZone& Zone : GetZones())
 		{
-			DrawZone(Zone, ZoneWorld, Time);
+			FTransform ZoneWorld;
+			if (ResolveZone(Zone, ZoneWorld))
+			{
+				DrawZone(Zone, ZoneWorld, Time, Mesh, Hidden);
+			}
+		}
+	}
+	if (Effects)
+	{
+		// Small (a few hundred vertices a zone): made again each tick rather than updated in place, as
+		// the number of zones and of rings in view changes.
+		Effects->ClearAllMeshSections();
+		if (Mesh.Vertices.Num() > 0)
+		{
+			Effects->CreateMeshSection_LinearColor(0, Mesh.Vertices, Mesh.Triangles, {}, {}, Mesh.Colours, {}, false);
+			if (!EffectInstance || EffectInstance->Parent != EffectMaterial)
+			{
+				EffectInstance = UMaterialInstanceDynamic::Create(EffectMaterial, this);
+			}
+			EffectInstance->SetScalarParameterValue(TEXT("Intensity"), EffectIntensity);
+			Effects->SetMaterial(0, EffectInstance);
+		}
+		if (Hidden.Vertices.Num() > 0 && HiddenMaterial)
+		{
+			Effects->CreateMeshSection_LinearColor(1, Hidden.Vertices, Hidden.Triangles, {}, {}, Hidden.Colours, {}, false);
+			if (!HiddenInstance || HiddenInstance->Parent != HiddenMaterial)
+			{
+				HiddenInstance = UMaterialInstanceDynamic::Create(HiddenMaterial, this);
+			}
+			HiddenInstance->SetScalarParameterValue(TEXT("Intensity"), EffectIntensity);
+			Effects->SetMaterial(1, HiddenInstance);
 		}
 	}
 }
@@ -433,7 +505,10 @@ void ARammsGuidanceZones::DrawFloorRect(const FTransform& Centre, const FVector2
 	// Both windings, so the fill shows from above and below.
 	const TArray<FVector> Verts = { Corners[0], Corners[1], Corners[2], Corners[3] };
 	const TArray<int32>	  Indices = { 0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2 };
-	Lines->DrawMesh(Verts, Indices, Fill, SDPG_World, 0.0f);
+	if (Fill.A > 0)
+	{
+		Lines->DrawMesh(Verts, Indices, Fill, SDPG_World, 0.0f);
+	}
 	for (int32 I = 0; I < 4; ++I)
 	{
 		DrawOutline(Corners[I], Corners[(I + 1) % 4], Line, LineThickness);
@@ -445,7 +520,8 @@ void ARammsGuidanceZones::DrawOutline(const FVector& Start, const FVector& End, 
 	Lines->DrawLine(Start, End, FLinearColor(Colour), bOutlinesThroughObjects ? SDPG_Foreground : SDPG_World, Thickness, 0.0f);
 }
 
-void ARammsGuidanceZones::DrawZone(const FRammsGuidanceZone& Zone, const FTransform& ZoneWorld, double Time)
+void ARammsGuidanceZones::DrawZone(const FRammsGuidanceZone& Zone, const FTransform& ZoneWorld, double Time, FRammsZoneMesh& Mesh,
+	FRammsZoneMesh& Hidden)
 {
 	using namespace RammsGuidanceZones;
 
@@ -467,7 +543,14 @@ void ARammsGuidanceZones::DrawZone(const FRammsGuidanceZone& Zone, const FTransf
 		case ERammsZoneShape::Area:
 		{
 			const FVector2D Size = Zone.Size.X > 0.0 && Zone.Size.Y > 0.0 ? FVector2D(Zone.Size.X, Zone.Size.Y) : FVector2D(60.0, 60.0);
-			DrawFloorRect(ZoneWorld, Size, Fill, Line);
+			if (bEffects && EffectMaterial)
+			{
+				BuildEffects(Mesh, Hidden, ZoneWorld, Size, Base, State == ERammsZoneState::Ok, false, Time);
+			}
+			else
+			{
+				DrawFloorRect(ZoneWorld, Size, Fill, Line);
+			}
 			break;
 		}
 
@@ -485,6 +568,11 @@ void ARammsGuidanceZones::DrawZone(const FRammsGuidanceZone& Zone, const FTransf
 			// The chair's footprint about its base_link at the target, and an arrow the way it faces.
 			const FVector2D Size = Zone.Size.X > 0.0 && Zone.Size.Y > 0.0 ? FVector2D(Zone.Size.X, Zone.Size.Y) : ChairFootprintSize;
 			const FTransform Footprint(FQuat::Identity, FVector(ChairFootprintOffset.X, ChairFootprintOffset.Y, 0.0));
+			if (bEffects && EffectMaterial)
+			{
+				BuildEffects(Mesh, Hidden, Footprint * ZoneWorld, Size, Base, State == ERammsZoneState::Ok, true, Time);
+				break;
+			}
 			DrawFloorRect(Footprint * ZoneWorld, Size, Fill, Line);
 
 			// An arrowhead off the middle of the front edge, filled, and the front edge drawn heavier:
@@ -502,6 +590,160 @@ void ARammsGuidanceZones::DrawZone(const FRammsGuidanceZone& Zone, const FTransf
 			DrawOutline(RightCorner, Tip, Line, LineThickness);
 			DrawOutline(Front - Right * (Size.Y * 0.5), Front + Right * (Size.Y * 0.5), Line, LineThickness * 2.0f);
 			break;
+		}
+	}
+}
+
+void ARammsGuidanceZones::BuildEffects(FRammsZoneMesh& Mesh, FRammsZoneMesh& Hidden, const FTransform& Centre,
+	const FVector2D& Size, const FColor& Base, bool bReached, bool bChair, double Time) const
+{
+	const FLinearColor Colour(Base);
+	const auto		   Tint = [&Colour](float Alpha) { return FLinearColor(Colour.R, Colour.G, Colour.B, FMath::Clamp(Alpha, 0.0f, 1.0f)); };
+	const FVector	   Up = FVector::UpVector;
+	const FVector	   Forward = Centre.GetRotation().GetForwardVector();
+	const FVector	   Right = Centre.GetRotation().GetRightVector();
+	const FVector	   Middle = Centre.GetLocation();
+	const FVector2D	   Half = Size * 0.5;
+	const float		   Height = bChair ? ChairWallHeight : AreaWallHeight;
+
+	// A slow breath while it is still to be reached; steady and a little brighter once it is.
+	const float Breath = bReached ? 1.15f : 0.8f + 0.2f * FMath::Sin(static_cast<float>(Time) * 2.0f * UE_PI * FMath::Max(PulseRate, 0.01f));
+
+	// The edge, going round: front left, front right, back right, back left.
+	const FVector Corners[4] = {
+		Middle + Forward * Half.X - Right * Half.Y,
+		Middle + Forward * Half.X + Right * Half.Y,
+		Middle - Forward * Half.X + Right * Half.Y,
+		Middle - Forward * Half.X - Right * Half.Y,
+	};
+
+	// The floor: faint in the middle, brightening into a band along the edge.
+	const double  Band = FMath::Min(14.0, FMath::Min(Half.X, Half.Y) * 0.4);
+	const FVector Inner[4] = {
+		Middle + Forward * (Half.X - Band) - Right * (Half.Y - Band),
+		Middle + Forward * (Half.X - Band) + Right * (Half.Y - Band),
+		Middle - Forward * (Half.X - Band) + Right * (Half.Y - Band),
+		Middle - Forward * (Half.X - Band) - Right * (Half.Y - Band),
+	};
+	const FLinearColor Centre_ = Tint(0.16f * Breath);
+	const FLinearColor EdgeIn = Tint(0.22f * Breath);
+	const FLinearColor EdgeOut = Tint(0.8f * Breath);
+	Mesh.Quad(Inner[0], Inner[1], Inner[2], Inner[3], Centre_, Centre_, Centre_, Centre_);
+	for (int32 I = 0; I < 4; ++I)
+	{
+		const int32 J = (I + 1) % 4;
+		Mesh.Quad(Corners[I], Corners[J], Inner[J], Inner[I], EdgeOut, EdgeOut, EdgeIn, EdgeIn);
+	}
+
+	// A soft halo on the floor just outside the edge.
+	const double  Halo = 12.0;
+	const FVector Outer[4] = {
+		Middle + Forward * (Half.X + Halo) - Right * (Half.Y + Halo),
+		Middle + Forward * (Half.X + Halo) + Right * (Half.Y + Halo),
+		Middle - Forward * (Half.X + Halo) + Right * (Half.Y + Halo),
+		Middle - Forward * (Half.X + Halo) - Right * (Half.Y + Halo),
+	};
+	const FLinearColor HaloIn = Tint(0.35f * Breath);
+	const FLinearColor HaloOut = Tint(0.0f);
+	for (int32 I = 0; I < 4; ++I)
+	{
+		const int32 J = (I + 1) % 4;
+		Mesh.Quad(Outer[I], Outer[J], Corners[J], Corners[I], HaloOut, HaloOut, HaloIn, HaloIn);
+	}
+
+	// The outline: a solid strip on the floor, the front of a chair target wider. Where something is in
+	// front of it, Hidden draws it again, dashed and faint, and only there (M_ZoneGlowHidden).
+	{
+		const float	  OutlineLift = 0.6f;
+		const float	  Dash = 9.0f;
+		const float	  Gap = 7.0f;
+		for (int32 I = 0; I < 4; ++I)
+		{
+			const int32	  J = (I + 1) % 4;
+			const float	  Width = (bChair && I == 0) ? OutlineWidth * 1.5f : OutlineWidth;
+			const FVector A = Corners[I] + Up * OutlineLift;
+			const FVector B = Corners[J] + Up * OutlineLift;
+			Mesh.Strip(A, B, Width, Tint(1.0f));
+			if (bShowHiddenOutline && HiddenMaterial)
+			{
+				const double  Length = FVector::Dist(A, B);
+				const FVector Along = (B - A).GetSafeNormal();
+				for (double From = 0.0; From < Length; From += Dash + Gap)
+				{
+					Hidden.Strip(A + Along * From, A + Along * FMath::Min(From + Dash, Length), Width * 0.8f, Tint(HiddenOpacity));
+				}
+			}
+		}
+	}
+
+	// Corners: bright brackets along both edges.
+	const double Arm = FMath::Min(22.0, FMath::Min(Size.X, Size.Y) * 0.3);
+	const float Lift = 0.4f;
+	for (int32 I = 0; I < 4; ++I)
+	{
+		const FVector Corner = Corners[I] + Up * Lift;
+		const FVector ToNext = (Corners[(I + 1) % 4] - Corners[I]).GetSafeNormal();
+		const FVector ToPrev = (Corners[(I + 3) % 4] - Corners[I]).GetSafeNormal();
+		const FVector Inward = (ToNext + ToPrev).GetSafeNormal() * 2.5;
+		Mesh.Strip(Corner + Inward, Corner + Inward + ToNext * Arm, 5.0f, Tint(0.95f));
+		Mesh.Strip(Corner + Inward, Corner + Inward + ToPrev * Arm, 5.0f, Tint(0.95f));
+	}
+
+	// The wall: a curtain of light round the edge, fading upward, and a beam up each corner.
+	const FLinearColor Foot = Tint(WallOpacity * Breath);
+	const FLinearColor Top = Tint(0.0f);
+	for (int32 I = 0; I < 4; ++I)
+	{
+		const int32 J = (I + 1) % 4;
+		Mesh.Quad(Corners[I], Corners[J], Corners[J] + Up * Height, Corners[I] + Up * Height, Foot, Foot, Top, Top);
+	}
+	const float	  BeamHeight = Height * 1.35f;
+	const FLinearColor BeamFoot = Tint(0.9f * Breath);
+	for (int32 I = 0; I < 4; ++I)
+	{
+		// Two crossed blades, so it reads as a beam from any side.
+		const FVector Corner = Corners[I];
+		for (const FVector& Across : { (Forward + Right) * 1.8, (Forward - Right) * 1.8 })
+		{
+			Mesh.Quad(Corner - Across, Corner + Across, Corner + Across + Up * BeamHeight, Corner - Across + Up * BeamHeight,
+				BeamFoot, BeamFoot, Top, Top);
+		}
+	}
+
+	if (bReached)
+	{
+		return;
+	}
+
+	// Rings rising up the wall, fading as they go.
+	const float RingHeight = 4.0f;
+	for (int32 Ring = 0; Ring < RingCount; ++Ring)
+	{
+		const float Phase = FMath::Frac(static_cast<float>(Time) / RingPeriod + static_cast<float>(Ring) / RingCount);
+		const float Alpha = (1.0f - Phase) * FMath::Min(1.0f, Phase * 6.0f);
+		const FVector Bottom = Up * (Phase * Height);
+		const FLinearColor Glow = Tint(Alpha);
+		for (int32 I = 0; I < 4; ++I)
+		{
+			const int32 J = (I + 1) % 4;
+			Mesh.Quad(Corners[I] + Bottom, Corners[J] + Bottom, Corners[J] + Bottom + Up * RingHeight,
+				Corners[I] + Bottom + Up * RingHeight, Glow, Glow, Glow, Glow);
+		}
+	}
+
+	// A chair target: chevrons off the middle of its front, lit in a wave running the way to face.
+	if (bChair)
+	{
+		const FVector Front = Middle + Forward * Half.X + Up * Lift;
+		const float	  Wing = FMath::Clamp(static_cast<float>(Half.Y) * 0.45f, 10.0f, 22.0f);
+		for (int32 Index = 0; Index < ChevronCount; ++Index)
+		{
+			const float Phase = FMath::Frac(static_cast<float>(Time) / ChevronPeriod - static_cast<float>(Index) / FMath::Max(ChevronCount, 1));
+			const float Alpha = 0.25f + 0.7f * FMath::Square(FMath::Max(0.0f, FMath::Cos(Phase * 2.0f * UE_PI)));
+			const FVector Tip = Front + Forward * (14.0f + Index * 15.0f + Wing * 0.6f);
+			const FVector Back = Tip - Forward * (Wing * 0.6f);
+			Mesh.Strip(Back - Right * Wing, Tip, 5.0f, Tint(Alpha));
+			Mesh.Strip(Back + Right * Wing, Tip, 5.0f, Tint(Alpha));
 		}
 	}
 }

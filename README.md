@@ -541,10 +541,14 @@ Places in the 3D view that an engine shows the user, such as "put the chair here
   - `box` is an oriented box.
   - `chair` is where the chair should end up: its footprint on the floor with its base_link at `position_m`, turned by the yaw, and a filled arrowhead off the front edge for the way it should face. While the chair is within `tolerance_m` and `tolerance_deg` of it, the zone is drawn green whatever its `state` (`IsChairInPosition`). The footprint is `ChairFootprintSize` (120 × 71 cm, the RAMMP Gen1 model's base without its arm) about `ChairFootprintOffset` (28 cm behind base_link).
   - `area` and `chair` lie on the floor whatever their frame's height.
-- **Look:**
-  - Fills pulse while a zone is still to be reached (`FillOpacity`, `PulseOpacity`, `PulseRate`) and hold still when it's "ok".
-  - Outlines are drawn over whatever is in front of them (`bOutlinesThroughObjects`), so a target behind the chair still shows.
-  - Zones are drawn with a line batch of their own, so Shipping builds draw them too.
+- **Look:** chair targets and areas are drawn like a game's objective zone (`bEffects`, on by default):
+  - A glowing floor that brightens towards the edge, a solid outline with bright corners and a soft halo, and a light wall round the edge fading upward with a beam up each corner (`ChairWallHeight`, `AreaWallHeight`, `WallOpacity`, `OutlineWidth`).
+  - While the zone is still to be reached it breathes (`PulseRate`), rings rise up its wall (`RingCount`, `RingPeriod`), and a chair target has chevrons running off its front the way the chair should face (`ChevronCount`, `ChevronPeriod`). Once it's "ok" (or the chair is in position) they stop and the zone holds still, a little brighter.
+  - Where the chair, an object or the map is in front of the outline, that part is drawn again dashed and faint (`bShowHiddenOutline`, `HiddenOpacity`), so you can tell what is behind something from what is in front of it. This uses the scene's depth, so anything opaque counts.
+  - `EffectIntensity` sets how bright the effects are. They work on both the light and the dark background.
+  - The effects are one procedural mesh (`Effects`) built each tick with two materials in `/RammsUI/Materials`: `M_ZoneGlow` (unlit, translucent, vertex colour) and `M_ZoneGlowHidden` (no depth test, drawn only where the scene is nearer). A project that packages RammsUI has to cook that folder (RammpUI lists it in `DirectoriesToAlwaysCook`).
+  - With `bEffects` off, zones are drawn as before: a flat fill that pulses (`FillOpacity`, `PulseOpacity`, `PulseRate`), an outline (over whatever is in front of it with `bOutlinesThroughObjects`) and an arrowhead off a chair target's front.
+  - Boxes, and the outlines without effects, are drawn with a line batch of their own. Nothing here uses debug drawing, so Shipping builds draw zones too.
 - **Labels:** drawn by `URammsDetectionWorldLabels` with the 3D boxes' labels and spread with them. Tapping one selects nothing.
 - **For tests:** `GetZones`, `GetZoneWorldTransform`, and `URammsGuidanceZonesSubsystem::GetZonesActor`.
 
