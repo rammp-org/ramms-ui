@@ -122,6 +122,14 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "RAMMS|Map")
 	void SetShowMap(bool bShow);
 
+	/**
+	 * Where the map's frame is in the world (Unreal's units and axes): the transform that takes a point
+	 * in the map's frame, converted as the map's vertices are (cm, y flipped), into the world. True once
+	 * the robot's pose in the map has come; before that the map's frame is the robot's, and it is false.
+	 */
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Map")
+	bool GetMapToWorld(FTransform& OutTransform) const;
+
 	// -- What it has -------------------------------------------------------------
 
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Transient, Category = "RAMMS|Map")

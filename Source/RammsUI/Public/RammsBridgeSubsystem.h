@@ -83,6 +83,7 @@ struct RAMMSUI_API FRammsBridgeDetectedObjects
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnRammsPanelJson, const FString&, PanelJson);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnRammsDetectedObjectsJson, const FString&, DetectedObjectsJson);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnRammsGuidanceZonesJson, const FString&, ZonesJson);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnRammsDetectedObjects, const FRammsBridgeDetectedObjects&, DetectedObjects);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnRammsUIEventsJson, const FString&, UIEventsJson);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnRammsCameraFeedRequested, bool, bOpen);
@@ -211,6 +212,24 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Ramms Bridge|Inbound")
 	void BroadcastPanelJson(const FString& PanelJson);
 
+	/** The last panel JSON received (empty before the first, and after ResetSessionState). */
+	UFUNCTION(BlueprintPure, Category = "Ramms Bridge|Inbound")
+	const FString& GetLastPanelJson() const { return LastPanelJson; }
+
+	/**
+	 * Fired with guidance zones sent on their own ({"zones": [...]}, ARammsBridgeReceiver::UpdateGuidanceZones).
+	 * Zones in a panel come with OnPanelJson. URammsGuidanceZonesSubsystem binds both.
+	 */
+	UPROPERTY(BlueprintAssignable, Category = "Ramms Bridge|Inbound")
+	FOnRammsGuidanceZonesJson OnGuidanceZonesJson;
+
+	UFUNCTION(BlueprintCallable, Category = "Ramms Bridge|Inbound")
+	void BroadcastGuidanceZonesJson(const FString& ZonesJson);
+
+	/** The last standalone guidance zones received, for a world that begins after they came. */
+	UFUNCTION(BlueprintPure, Category = "Ramms Bridge|Inbound")
+	const FString& GetLastGuidanceZonesJson() const { return LastGuidanceZonesJson; }
+
 	/**
 	 * Forget what the last session showed: the panel it ended on and the objects it had.
 	 *
@@ -331,6 +350,7 @@ private:
 
 	/** The panel before the one being broadcast, and what comparing their identities said. */
 	FString LastPanelJson;
+	FString LastGuidanceZonesJson;
 	bool	bLastPanelWasUpdate = false;
 
 	/** Registration for the play-session reset; released in Deinitialize. */

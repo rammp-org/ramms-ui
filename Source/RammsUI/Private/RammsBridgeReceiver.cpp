@@ -49,6 +49,16 @@ void ARammsBridgeReceiver::UpdateDetectedObjects(const FString& DetectedObjectsJ
 	}
 }
 
+void ARammsBridgeReceiver::UpdateGuidanceZones(const FString& ZonesJSON)
+{
+	UE_LOG(LogTemp, Log, TEXT("[Bridge] UpdateGuidanceZones (%s): %s"), *GetWorldLabel(), *ZonesJSON);
+
+	if (URammsBridgeSubsystem* Bridge = GetBridge())
+	{
+		Bridge->BroadcastGuidanceZonesJson(ZonesJSON);
+	}
+}
+
 void ARammsBridgeReceiver::UpdateWorldState(const FString& WorldStateJSON)
 {
 	// Not in the current schema doc -- kept so the bridge doesn't error if it still calls it
