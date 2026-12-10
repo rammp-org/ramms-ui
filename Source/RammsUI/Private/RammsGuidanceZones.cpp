@@ -4,6 +4,7 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "ProceduralMeshComponent.h"
+#include "RammsGlowMesh.h"
 #include "UObject/ConstructorHelpers.h"
 #include "Dom/JsonObject.h"
 #include "Engine/World.h"
@@ -17,30 +18,6 @@
 DEFINE_LOG_CATEGORY_STATIC(LogRammsZones, Log, All);
 
 TArray<TWeakObjectPtr<ARammsGuidanceZones>> ARammsGuidanceZones::Live;
-
-/** The effects of every zone this tick, as one mesh section: vertices in the world, colours with alpha. */
-struct FRammsZoneMesh
-{
-	TArray<FVector>		 Vertices;
-	TArray<int32>		 Triangles;
-	TArray<FLinearColor> Colours;
-
-	void Quad(const FVector& A, const FVector& B, const FVector& C, const FVector& D,
-		const FLinearColor& CA, const FLinearColor& CB, const FLinearColor& CC, const FLinearColor& CD)
-	{
-		const int32 I = Vertices.Num();
-		Vertices.Append({ A, B, C, D });
-		Colours.Append({ CA, CB, CC, CD });
-		Triangles.Append({ I, I + 1, I + 2, I, I + 2, I + 3 });
-	}
-
-	/** A flat strip on the floor from A to B, Width wide. */
-	void Strip(const FVector& A, const FVector& B, float Width, const FLinearColor& Colour)
-	{
-		const FVector Across = FVector::CrossProduct((B - A).GetSafeNormal(), FVector::UpVector) * (Width * 0.5f);
-		Quad(A - Across, B - Across, B + Across, A + Across, Colour, Colour, Colour, Colour);
-	}
-};
 
 namespace RammsGuidanceZones
 {
@@ -450,8 +427,8 @@ void ARammsGuidanceZones::Tick(float DeltaSeconds)
 		return;
 	}
 	Lines->Flush();
-	FRammsZoneMesh Mesh;
-	FRammsZoneMesh Hidden;
+	FRammsGlowMesh Mesh;
+	FRammsGlowMesh Hidden;
 	if (bDrawZones)
 	{
 		const UWorld* World = GetWorld();
@@ -467,28 +444,32 @@ void ARammsGuidanceZones::Tick(float DeltaSeconds)
 	}
 	if (Effects)
 	{
-		// Small (a few hundred vertices a zone): made again each tick rather than updated in place, as
-		// the number of zones and of rings in view changes.
-		Effects->ClearAllMeshSections();
+		// Small (a few hundred vertices a zone) and rebuilt every tick; sent as an update while the
+		// number of vertices stays the same (FRammsGlowMesh::ApplyTo).
+		Mesh.ApplyTo(*Effects, 0);
+		Hidden.ApplyTo(*Effects, 1);
+		const auto Instance = [this](TObjectPtr<UMaterialInstanceDynamic>& MID, UMaterialInterface* Parent, int32 Slot) {
+			if (!Parent)
+			{
+				return;
+			}
+			if (!MID || MID->Parent != Parent)
+			{
+				MID = UMaterialInstanceDynamic::Create(Parent, this);
+			}
+			if (MID->K2_GetScalarParameterValue(TEXT("Intensity")) != EffectIntensity)
+			{
+				MID->SetScalarParameterValue(TEXT("Intensity"), EffectIntensity);
+			}
+			Effects->SetMaterial(Slot, MID); // No change, no work.
+		};
 		if (Mesh.Vertices.Num() > 0)
 		{
-			Effects->CreateMeshSection_LinearColor(0, Mesh.Vertices, Mesh.Triangles, {}, {}, Mesh.Colours, {}, false);
-			if (!EffectInstance || EffectInstance->Parent != EffectMaterial)
-			{
-				EffectInstance = UMaterialInstanceDynamic::Create(EffectMaterial, this);
-			}
-			EffectInstance->SetScalarParameterValue(TEXT("Intensity"), EffectIntensity);
-			Effects->SetMaterial(0, EffectInstance);
+			Instance(EffectInstance, EffectMaterial, 0);
 		}
-		if (Hidden.Vertices.Num() > 0 && HiddenMaterial)
+		if (Hidden.Vertices.Num() > 0)
 		{
-			Effects->CreateMeshSection_LinearColor(1, Hidden.Vertices, Hidden.Triangles, {}, {}, Hidden.Colours, {}, false);
-			if (!HiddenInstance || HiddenInstance->Parent != HiddenMaterial)
-			{
-				HiddenInstance = UMaterialInstanceDynamic::Create(HiddenMaterial, this);
-			}
-			HiddenInstance->SetScalarParameterValue(TEXT("Intensity"), EffectIntensity);
-			Effects->SetMaterial(1, HiddenInstance);
+			Instance(HiddenInstance, HiddenMaterial, 1);
 		}
 	}
 }
@@ -520,8 +501,8 @@ void ARammsGuidanceZones::DrawOutline(const FVector& Start, const FVector& End, 
 	Lines->DrawLine(Start, End, FLinearColor(Colour), bOutlinesThroughObjects ? SDPG_Foreground : SDPG_World, Thickness, 0.0f);
 }
 
-void ARammsGuidanceZones::DrawZone(const FRammsGuidanceZone& Zone, const FTransform& ZoneWorld, double Time, FRammsZoneMesh& Mesh,
-	FRammsZoneMesh& Hidden)
+void ARammsGuidanceZones::DrawZone(const FRammsGuidanceZone& Zone, const FTransform& ZoneWorld, double Time, FRammsGlowMesh& Mesh,
+	FRammsGlowMesh& Hidden)
 {
 	using namespace RammsGuidanceZones;
 
@@ -534,7 +515,7 @@ void ARammsGuidanceZones::DrawZone(const FRammsGuidanceZone& Zone, const FTransf
 	// Somewhere still to get to pulses; somewhere reached holds still.
 	const float Pulse = (State == ERammsZoneState::Ok || PulseRate <= 0.0f)
 		? 0.5f
-		: 0.5f + 0.5f * FMath::Sin(static_cast<float>(Time) * 2.0f * UE_PI * PulseRate);
+		: 0.5f + 0.5f * FRammsGlowMesh::Wave(Time, PulseRate);
 	const FColor Fill = WithAlpha(Base, FillOpacity + PulseOpacity * Pulse);
 	const FColor Line = WithAlpha(Base, 1.0f);
 
@@ -594,7 +575,7 @@ void ARammsGuidanceZones::DrawZone(const FRammsGuidanceZone& Zone, const FTransf
 	}
 }
 
-void ARammsGuidanceZones::BuildEffects(FRammsZoneMesh& Mesh, FRammsZoneMesh& Hidden, const FTransform& Centre,
+void ARammsGuidanceZones::BuildEffects(FRammsGlowMesh& Mesh, FRammsGlowMesh& Hidden, const FTransform& Centre,
 	const FVector2D& Size, const FColor& Base, bool bReached, bool bChair, double Time) const
 {
 	const FLinearColor Colour(Base);
@@ -607,7 +588,7 @@ void ARammsGuidanceZones::BuildEffects(FRammsZoneMesh& Mesh, FRammsZoneMesh& Hid
 	const float		   Height = bChair ? ChairWallHeight : AreaWallHeight;
 
 	// A slow breath while it is still to be reached; steady and a little brighter once it is.
-	const float Breath = bReached ? 1.15f : 0.8f + 0.2f * FMath::Sin(static_cast<float>(Time) * 2.0f * UE_PI * FMath::Max(PulseRate, 0.01f));
+	const float Breath = bReached ? 1.15f : 0.8f + 0.2f * FRammsGlowMesh::Wave(Time, FMath::Max(PulseRate, 0.01f));
 
 	// The edge, going round: front left, front right, back right, back left.
 	const FVector Corners[4] = {
@@ -719,7 +700,7 @@ void ARammsGuidanceZones::BuildEffects(FRammsZoneMesh& Mesh, FRammsZoneMesh& Hid
 	const float RingHeight = 4.0f;
 	for (int32 Ring = 0; Ring < RingCount; ++Ring)
 	{
-		const float Phase = FMath::Frac(static_cast<float>(Time) / RingPeriod + static_cast<float>(Ring) / RingCount);
+		const float Phase = FMath::Frac(FRammsGlowMesh::Cycle(Time, RingPeriod) + static_cast<float>(Ring) / RingCount);
 		const float Alpha = (1.0f - Phase) * FMath::Min(1.0f, Phase * 6.0f);
 		const FVector Bottom = Up * (Phase * Height);
 		const FLinearColor Glow = Tint(Alpha);
@@ -738,7 +719,7 @@ void ARammsGuidanceZones::BuildEffects(FRammsZoneMesh& Mesh, FRammsZoneMesh& Hid
 		const float	  Wing = FMath::Clamp(static_cast<float>(Half.Y) * 0.45f, 10.0f, 22.0f);
 		for (int32 Index = 0; Index < ChevronCount; ++Index)
 		{
-			const float Phase = FMath::Frac(static_cast<float>(Time) / ChevronPeriod - static_cast<float>(Index) / FMath::Max(ChevronCount, 1));
+			const float Phase = FMath::Frac(FRammsGlowMesh::Cycle(Time, ChevronPeriod) - static_cast<float>(Index) / FMath::Max(ChevronCount, 1));
 			const float Alpha = 0.25f + 0.7f * FMath::Square(FMath::Max(0.0f, FMath::Cos(Phase * 2.0f * UE_PI)));
 			const FVector Tip = Front + Forward * (14.0f + Index * 15.0f + Wing * 0.6f);
 			const FVector Back = Tip - Forward * (Wing * 0.6f);

@@ -329,13 +329,13 @@ private:
 	bool ResolveZone(const FRammsGuidanceZone& Zone, FTransform& OutZone) const;
 	bool ChairWithin(const FRammsGuidanceZone& Zone, const FTransform& ZoneWorld) const;
 	FColor ColourOf(ERammsZoneState State) const;
-	void DrawZone(const FRammsGuidanceZone& Zone, const FTransform& ZoneWorld, double Time, struct FRammsZoneMesh& Mesh,
-		struct FRammsZoneMesh& Hidden);
+	void DrawZone(const FRammsGuidanceZone& Zone, const FTransform& ZoneWorld, double Time, struct FRammsGlowMesh& Mesh,
+		struct FRammsGlowMesh& Hidden);
 	/**
 	 * A floor zone's effects (bEffects): floor glow, outline, corners, wall, rings, and chevrons for a
 	 * chair target; and into Hidden, the outline again, dashed, for where it is behind something.
 	 */
-	void BuildEffects(struct FRammsZoneMesh& Mesh, struct FRammsZoneMesh& Hidden, const FTransform& Centre,
+	void BuildEffects(struct FRammsGlowMesh& Mesh, struct FRammsGlowMesh& Hidden, const FTransform& Centre,
 		const FVector2D& Size, const FColor& Base, bool bReached, bool bChair, double Time) const;
 	void DrawFloorRect(const FTransform& Centre, const FVector2D& Size, const FColor& Fill, const FColor& Line);
 	void DrawOutline(const FVector& Start, const FVector& End, const FColor& Colour, float Thickness);

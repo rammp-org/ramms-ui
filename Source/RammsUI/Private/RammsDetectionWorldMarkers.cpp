@@ -2,8 +2,10 @@
 
 #include "RammsDetectionWorldMarkers.h"
 #include "RammsSettingsSubsystem.h"
+#include "RammsUserSettings.h"
 
 #include "Components/BoxComponent.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Components/LineBatchComponent.h"
 #include "Dom/JsonObject.h"
 #include "DrawDebugHelpers.h"
@@ -18,6 +20,11 @@
 #include "RammsStreamCameraBridge.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/MaterialInterface.h"
+#include "ProceduralMeshComponent.h"
+#include "RammsGlowMesh.h"
+#include "UObject/ConstructorHelpers.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogRammsDetectionMarkers, Log, All);
 
@@ -286,6 +293,21 @@ ARammsDetectionWorldMarker::ARammsDetectionWorldMarker()
 	Lines->SetCastShadow(false);
 	Lines->bCalculateAccurateBounds = true;
 
+	// The effects (bEffects): built in world space each tick, so kept at the world's origin.
+	Effects = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("Effects"));
+	Effects->SetupAttachment(Bounds);
+	Effects->SetUsingAbsoluteLocation(true);
+	Effects->SetUsingAbsoluteRotation(true);
+	Effects->SetUsingAbsoluteScale(true);
+	Effects->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Effects->SetGenerateOverlapEvents(false);
+	Effects->SetCastShadow(false);
+	Effects->SetReceivesDecals(false);
+	Effects->bUseAsyncCooking = false;
+
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Glow(TEXT("/RammsUI/Materials/M_ZoneGlow.M_ZoneGlow"));
+	EffectMaterial = Glow.Object;
+
 	Bounds->OnClicked.AddDynamic(this, &ARammsDetectionWorldMarker::HandleClicked);
 	Bounds->OnInputTouchBegin.AddDynamic(this, &ARammsDetectionWorldMarker::HandleTouchBegin);
 }
@@ -307,6 +329,10 @@ void ARammsDetectionWorldMarker::BeginPlay()
 	Super::BeginPlay();
 
 	LiveMarkers.AddUnique(this);
+	if (const UWorld* World = GetWorld())
+	{
+		AppearedTime = World->GetRealTimeSeconds();
+	}
 
 	// A Blueprint subclass's TapChannel is not applied until after the constructor has run.
 	ApplyCollisionResponse();
@@ -433,6 +459,11 @@ void ARammsDetectionWorldMarker::Tick(float DeltaSeconds)
 	{
 		Lines->Flush();
 	}
+	const bool bUseEffects = bDrawMarker && bEffects && EffectMaterial && Effects && Bounds;
+	if (Effects && !bUseEffects && Effects->GetNumSections() > 0)
+	{
+		Effects->ClearAllMeshSections();
+	}
 	if (!bDrawMarker || !Bounds || !Lines)
 	{
 		return;
@@ -452,18 +483,25 @@ void ARammsDetectionWorldMarker::Tick(float DeltaSeconds)
 		Base, Brightness, (bSelected ? SelectedFillOpacity : FillOpacity) * StaleScale);
 	const FColor LineColour = RammsDetectionMarkers::Shade(Base, Brightness, 1.0f);
 
-	// The box the tap actually hits, so what is drawn is what can be aimed at. Drawing a different
-	// shape from the collision is how a marker comes to look like it missed a tap it never had.
-	const FVector Centre = GetActorLocation();
-	const FVector Extent = Bounds->GetUnscaledBoxExtent();
-	const FQuat	  Rotation = GetActorQuat();
+	if (bUseEffects)
+	{
+		BuildEffects(Brightness, Staleness);
+	}
+	else
+	{
+		// The box the tap actually hits, so what is drawn is what can be aimed at. Drawing a different
+		// shape from the collision is how a marker comes to look like it missed a tap it never had.
+		const FVector Centre = GetActorLocation();
+		const FVector Extent = Bounds->GetUnscaledBoxExtent();
+		const FQuat	  Rotation = GetActorQuat();
 
-	// Fill first, outline over it: the outline is what gives the box its edges once several of them
-	// overlap, and a fill drawn afterwards would wash the near ones out.
-	// Life time 0: until the next tick's Flush.
-	Lines->DrawSolidBox(FBox(-Extent, Extent), FTransform(Rotation, Centre), FillColour, SDPG_World, 0.0f);
-	Lines->DrawBox(Centre, Extent, Rotation, LineColour, 0.0f, SDPG_World,
-		bSelected ? SelectedLineThickness : LineThickness);
+		// Fill first, outline over it: the outline is what gives the box its edges once several of them
+		// overlap, and a fill drawn afterwards would wash the near ones out.
+		// Life time 0: until the next tick's Flush.
+		Lines->DrawSolidBox(FBox(-Extent, Extent), FTransform(Rotation, Centre), FillColour, SDPG_World, 0.0f);
+		Lines->DrawBox(Centre, Extent, Rotation, LineColour, 0.0f, SDPG_World,
+			bSelected ? SelectedLineThickness : LineThickness);
+	}
 
 	const UWorld* World = GetWorld();
 	if (bDrawDebugLabel && World)
@@ -475,6 +513,238 @@ void ARammsDetectionWorldMarker::Tick(float DeltaSeconds)
 		DrawDebugString(World, GetLabelAnchorLocation(), Label, nullptr, LineColour, 0.0f, true,
 			bSelected ? 1.25f : 1.0f);
 	}
+}
+
+void ARammsDetectionWorldMarker::BuildEffects(float Brightness, float Staleness)
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+	const double Now = World->GetRealTimeSeconds();
+	const bool	 bSelected = Detection.bSelected;
+	if (!bSelected)
+	{
+		SelectedTime = -1.0;
+	}
+	else if (SelectedTime < 0.0)
+	{
+		SelectedTime = Now;
+	}
+
+	// Lines face the camera, and keep their width on screen whatever the distance.
+	FVector Eye = GetActorLocation() + FVector(0.0, 0.0, 500.0);
+	if (const APlayerController* PC = World->GetFirstPlayerController(); PC && PC->PlayerCameraManager)
+	{
+		Eye = PC->PlayerCameraManager->GetCameraLocation();
+	}
+
+	bool bOtherSelected = false;
+	for (const TWeakObjectPtr<ARammsDetectionWorldMarker>& Entry : LiveMarkers)
+	{
+		const ARammsDetectionWorldMarker* Other = Entry.Get();
+		if (Other && Other != this && Other->GetWorld() == World && Other->Detection.bSelected)
+		{
+			bOtherSelected = true;
+			break;
+		}
+	}
+
+	const auto Ease = [](double T) {
+		const float U = 1.0f - FMath::Clamp(static_cast<float>(T), 0.0f, 1.0f);
+		return 1.0f - U * U * U;
+	};
+	const float Appear = (LockOnSeconds > 0.0f && AppearedTime >= 0.0) ? Ease((Now - AppearedTime) / LockOnSeconds) : 1.0f;
+	const float Selecting = (bSelected && LockOnSeconds > 0.0f) ? Ease((Now - SelectedTime) / LockOnSeconds) : 1.0f;
+	const float Lock = FMath::Min(Appear, Selecting);
+
+	// Opacity: brightness carries selection and staleness; a new marker fades in; others recede
+	// while one is selected. The glow goes as it goes stale, so an old memory reads flat.
+	float A = FMath::Clamp(Brightness, 0.0f, 1.0f) * Appear;
+	if (!bSelected && bOtherSelected)
+	{
+		A *= OthersWhileSelected;
+	}
+	const float GlowScale = 1.0f - FMath::Clamp(Staleness, 0.0f, 1.0f);
+	const float Pulse = bSelected ? 0.85f + 0.15f * FRammsGlowMesh::Wave(Now, 1.1) : 1.0f;
+
+	// Glows in the colour itself; on a light background the solid parts in a darker shade of it, more
+	// opaque and wider, or they wash out against the sky.
+	const bool		   bLight = !URammsUserSettings::Get()->bDarkBackground;
+	const float		   Boost = bLight ? LightBackgroundBoost : 1.0f;
+	const FLinearColor Colour(GetBaseColour());
+	const FLinearColor Ink = bLight ? Colour * LightBackgroundShade : Colour;
+	const auto		   Tint = [&Ink, Boost](float Alpha) { return FLinearColor(Ink.R, Ink.G, Ink.B, FMath::Clamp(Alpha * Boost, 0.0f, 1.0f)); };
+	const auto		   Halo = [&Colour, bLight](float Alpha) { return FLinearColor(Colour.R, Colour.G, Colour.B, FMath::Clamp(Alpha * (bLight ? 0.6f : 1.0f), 0.0f, 1.0f)); };
+
+	const FVector Centre = GetActorLocation();
+	const FQuat	  Rotation = GetActorQuat();
+	const FVector E = Bounds->GetUnscaledBoxExtent();
+	const auto	  At = [&](double X, double Y, double Z) { return Centre + Rotation.RotateVector(FVector(X, Y, Z)); };
+
+	const double Distance = FMath::Max(FVector::Dist(Eye, Centre), 1.0);
+	const float	 LineWidth = FMath::Max(0.3f, static_cast<float>(Distance) * LineWidthPerDistance) * (bSelected ? 1.4f : 1.0f) * (bLight ? 1.3f : 1.0f);
+	const float	 GlowWidth = FMath::Max(1.0f, static_cast<float>(Distance) * GlowWidthPerDistance) * (bSelected ? 1.3f : 1.0f);
+
+	FRammsGlowMesh Mesh;
+
+	// The sides, fading upward, and a faint lid.
+	const double Sx[4] = { 1, 1, -1, -1 };
+	const double Sy[4] = { 1, -1, -1, 1 };
+	FVector		 Bottom[4], Top[4];
+	for (int32 I = 0; I < 4; ++I)
+	{
+		Bottom[I] = At(Sx[I] * E.X, Sy[I] * E.Y, -E.Z);
+		Top[I] = At(Sx[I] * E.X, Sy[I] * E.Y, E.Z);
+	}
+	const float Side = (bSelected ? SelectedSideOpacity : SideOpacity) * A;
+	for (int32 I = 0; I < 4; ++I)
+	{
+		const int32 J = (I + 1) % 4;
+		Mesh.Quad(Bottom[I], Bottom[J], Top[J], Top[I], Tint(Side), Tint(Side), Tint(Side / 3.0f), Tint(Side / 3.0f));
+	}
+	Mesh.Quad(Top[0], Top[1], Top[2], Top[3], Tint(Side / 3.0f), Tint(Side / 3.0f), Tint(Side / 3.0f), Tint(Side / 3.0f));
+
+	// The ring round the base, on whatever the object stands on.
+	if (bBaseRing)
+	{
+		// Lifted a little, as the zones are, so a floor drawn at the chair's ground does not hide it.
+		const double  BaseZ = FMath::Min(FMath::Min(Bottom[0].Z, Bottom[1].Z), FMath::Min(Bottom[2].Z, Bottom[3].Z)) + 2.0;
+		const FVector Forward = FVector(Rotation.GetForwardVector().X, Rotation.GetForwardVector().Y, 0.0).GetSafeNormal();
+		const FVector Right = FVector::CrossProduct(FVector::UpVector, Forward);
+		const FVector Base(Centre.X, Centre.Y, BaseZ);
+		const auto	  Path = [&](double Offset, TArray<FVector>& Out) {
+			 // A rounded rectangle Offset out from the footprint: a quarter circle round each corner.
+			 Out.Reset();
+			 const double CornerX[4] = { 1, -1, -1, 1 };
+			 const double CornerY[4] = { 1, 1, -1, -1 };
+			 constexpr int32 Steps = 6;
+			 for (int32 C = 0; C < 4; ++C)
+			 {
+				 for (int32 K = 0; K <= Steps; ++K)
+				 {
+					 const double Angle = (C * 90.0 + K * 90.0 / Steps) * UE_PI / 180.0;
+					 const double X = CornerX[C] * E.X + FMath::Cos(Angle) * Offset;
+					 const double Y = CornerY[C] * E.Y + FMath::Sin(Angle) * Offset;
+					 Out.Add(Base + Forward * X + Right * Y);
+				 }
+			 }
+		};
+		TArray<FVector> Inner, Outer;
+		const auto		Band = [&](double From, double To, float AlphaFrom, float AlphaTo) {
+			 Path(From, Inner);
+			 Path(To, Outer);
+			 for (int32 K = 0; K < Inner.Num(); ++K)
+			 {
+				 const int32 N = (K + 1) % Inner.Num();
+				 Mesh.Quad(Inner[K], Inner[N], Outer[N], Outer[K], Tint(AlphaFrom), Tint(AlphaFrom), Tint(AlphaTo), Tint(AlphaTo));
+			 }
+		};
+		const double Gap = BaseRingGap;
+		const double Core = FMath::Max(1.2, static_cast<double>(LineWidth) * 0.8);
+		Band(0.5, Gap - Core * 0.5, 0.04f * A, 0.3f * A);
+		Band(Gap - Core * 0.5, Gap + Core * 0.5, 0.9f * A * Pulse, 0.9f * A * Pulse);
+		Band(Gap + Core * 0.5, Gap + Core * 0.5 + 12.0, 0.4f * A * GlowScale / Boost, 0.0f);
+		if (bSelected)
+		{
+			// A ring pinging out from the base.
+			const float	 Phase = FRammsGlowMesh::Cycle(Now - SelectedTime, 1.4);
+			const double Out = Gap + Phase * 45.0;
+			const float	 Fade = 0.75f * (1.0f - Phase) * A;
+			Band(Out, Out + Core, Fade, Fade);
+			Band(Out + Core, Out + Core + 8.0, Fade * 0.5f, 0.0f);
+		}
+	}
+
+	// The faint edges between the brackets.
+	const float EdgeA = EdgeOpacity * A;
+	for (int32 I = 0; I < 4; ++I)
+	{
+		const int32 J = (I + 1) % 4;
+		Mesh.Ribbon(Bottom[I], Bottom[J], LineWidth * 0.5f, Tint(EdgeA), Tint(EdgeA), Eye);
+		Mesh.Ribbon(Top[I], Top[J], LineWidth * 0.5f, Tint(EdgeA), Tint(EdgeA), Eye);
+		Mesh.Ribbon(Bottom[I], Top[I], LineWidth * 0.5f, Tint(EdgeA), Tint(EdgeA), Eye);
+	}
+
+	// The corner brackets: closing in from outside while it locks on.
+	const double  Push = (1.0 - Lock) * (12.0 + 0.25 * E.GetMax());
+	const FVector Spread = E + FVector(Push);
+	const auto	  Arm = [&](double Half) {
+		 return FMath::Min(FMath::Clamp(2.0 * Half * BracketFraction, static_cast<double>(BracketMinLength), static_cast<double>(BracketMaxLength)), Half);
+	};
+	const FVector Arms(Arm(E.X), Arm(E.Y), Arm(E.Z));
+	const float	  BracketA = 0.95f * A * Pulse;
+	const float	  HaloA = 0.35f * A * Pulse * GlowScale;
+	TArray<TPair<FVector, FVector>, TInlineAllocator<24>> Brackets;
+	for (int32 X = -1; X <= 1; X += 2)
+	{
+		for (int32 Y = -1; Y <= 1; Y += 2)
+		{
+			for (int32 Z = -1; Z <= 1; Z += 2)
+			{
+				const FVector Local(X * Spread.X, Y * Spread.Y, Z * Spread.Z);
+				const FVector Corner = At(Local.X, Local.Y, Local.Z);
+				Brackets.Add({ Corner, At(Local.X - X * Arms.X, Local.Y, Local.Z) });
+				Brackets.Add({ Corner, At(Local.X, Local.Y - Y * Arms.Y, Local.Z) });
+				Brackets.Add({ Corner, At(Local.X, Local.Y, Local.Z - Z * Arms.Z) });
+			}
+		}
+	}
+	for (const TPair<FVector, FVector>& B : Brackets)
+	{
+		Mesh.Glow(B.Key, B.Value, GlowWidth, Halo(HaloA), Halo(HaloA * 0.5f), Eye);
+	}
+
+	if (bSelected)
+	{
+		// A light sweeping up through the box.
+		const float	 Phase = FRammsGlowMesh::Cycle(Now, FMath::Max(SweepPeriod, 0.1f));
+		const double Z = -E.Z + Phase * 2.0 * E.Z;
+		const float	 Swell = FMath::Sin(Phase * UE_PI);
+		FVector		 Slice[4];
+		for (int32 I = 0; I < 4; ++I)
+		{
+			Slice[I] = At(Sx[I] * E.X, Sy[I] * E.Y, Z);
+		}
+		Mesh.Quad(Slice[0], Slice[1], Slice[2], Slice[3], Tint(0.16f * A * Swell), Tint(0.16f * A * Swell), Tint(0.16f * A * Swell),
+			Tint(0.16f * A * Swell));
+		for (int32 I = 0; I < 4; ++I)
+		{
+			Mesh.Ribbon(Slice[I], Slice[(I + 1) % 4], LineWidth * 0.8f, Tint(0.8f * A * Swell), Tint(0.8f * A * Swell), Eye);
+		}
+
+		// A beam up from its top, to find it from across the room.
+		if (BeamHeight > 0.0f)
+		{
+			const FVector From = At(0.0, 0.0, E.Z);
+			const FVector To = From + FVector(0.0, 0.0, BeamHeight);
+			Mesh.Glow(From, To, FMath::Max(6.0f, static_cast<float>(Distance) * 0.025f), Halo(0.45f * A * Pulse), Halo(0.0f), Eye);
+			Mesh.Ribbon(From, To, FMath::Max(1.0f, LineWidth * 0.7f), Tint(0.9f * A * Pulse), Tint(0.0f), Eye);
+		}
+	}
+
+	// The brackets' bright cores last, over everything else.
+	for (const TPair<FVector, FVector>& B : Brackets)
+	{
+		Mesh.Ribbon(B.Key, B.Value, LineWidth, Tint(BracketA), Tint(BracketA), Eye);
+	}
+
+	// Sent as an update while the number of vertices stays the same (FRammsGlowMesh::ApplyTo).
+	Mesh.ApplyTo(*Effects, 0);
+	if (Mesh.Vertices.Num() == 0)
+	{
+		return;
+	}
+	if (!EffectInstance || EffectInstance->Parent != EffectMaterial)
+	{
+		EffectInstance = UMaterialInstanceDynamic::Create(EffectMaterial, this);
+	}
+	if (EffectInstance->K2_GetScalarParameterValue(TEXT("Intensity")) != EffectIntensity)
+	{
+		EffectInstance->SetScalarParameterValue(TEXT("Intensity"), EffectIntensity);
+	}
+	Effects->SetMaterial(0, EffectInstance); // No change, no work.
 }
 
 void ARammsDetectionWorldMarker::ReportTapped() const
