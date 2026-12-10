@@ -92,6 +92,9 @@
 #include "RammsDetectionWorldMarkers.generated.h"
 
 class URammsBridgeSubsystem;
+class UMaterialInterface;
+class UMaterialInstanceDynamic;
+class UProceduralMeshComponent;
 class IRammsCameraProvider; // ForEachCameraProvider: the header did not compile on its own without it
 
 /** One detection resolved to a world position. */
@@ -349,6 +352,99 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Detection|Appearance")
 	bool bDrawDebugLabel = false;
 
+	// -- Effects: drawn as a game draws a point of interest ----------------------------------------
+
+	/**
+	 * Draw the box as a game draws a point of interest, instead of the flat fill and wire box:
+	 * glowing corner brackets joined by faint edges, sides that fade upward, and a glowing ring
+	 * round the object's base. A new marker locks on (its brackets close in from outside while it
+	 * fades in). The selected one locks on again when selected, then has a light sweeping up
+	 * through it, a ring pinging out from its base and a beam up from its top; while something is
+	 * selected the others recede a little more. A stale one fades towards StaleBrightness and
+	 * loses its glow. Drawn on Effects with EffectMaterial (M_ZoneGlow): no debug drawing, so
+	 * Shipping builds draw it too. Off: the fill and wire box.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Detection|Effects")
+	bool bEffects = true;
+
+	/** Translucent, unlit, vertex colour (RGB glow, A opacity), with an Intensity parameter: M_ZoneGlow. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Detection|Effects")
+	TObjectPtr<UMaterialInterface> EffectMaterial;
+
+	/** How bright the effects are (the material's Intensity). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Detection|Effects", meta = (ClampMin = "0.0"))
+	float EffectIntensity = 1.0f;
+
+	/**
+	 * A corner bracket's arms as a share of the box's edge, and their longest and shortest, cm. An arm
+	 * never passes the middle of its edge.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Detection|Effects", meta = (ClampMin = "0.0", ClampMax = "0.5"))
+	float BracketFraction = 0.22f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Detection|Effects", meta = (ClampMin = "0.0"))
+	float BracketMaxLength = 22.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Detection|Effects", meta = (ClampMin = "0.0"))
+	float BracketMinLength = 2.5f;
+
+	/**
+	 * Line widths as a share of the distance from the camera, so they are the same on screen near and
+	 * far: a bracket, and the glow round it.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Detection|Effects", meta = (ClampMin = "0.0"))
+	float LineWidthPerDistance = 0.0035f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Detection|Effects", meta = (ClampMin = "0.0"))
+	float GlowWidthPerDistance = 0.016f;
+
+	/** The faint edges between the brackets, and the sides at the bottom (they fade to a third at the top). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Detection|Effects", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float EdgeOpacity = 0.4f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Detection|Effects", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float SideOpacity = 0.14f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Detection|Effects", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float SelectedSideOpacity = 0.26f;
+
+	/** The ring round the object's base (on whatever it stands on), and how far out from the box it lies, cm. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Detection|Effects")
+	bool bBaseRing = true;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Detection|Effects", meta = (ClampMin = "0.0"))
+	float BaseRingGap = 5.0f;
+
+	/** Seconds a new or newly selected marker takes to lock on. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Detection|Effects", meta = (ClampMin = "0.0"))
+	float LockOnSeconds = 0.35f;
+
+	/** Selected: seconds for the light to sweep up through the box, and the beam's height above it, cm (0: none). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Detection|Effects", meta = (ClampMin = "0.1"))
+	float SweepPeriod = 1.6f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Detection|Effects", meta = (ClampMin = "0.0"))
+	float BeamHeight = 90.0f;
+
+	/** What the others keep of their effects' opacity while one marker is selected. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Detection|Effects", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float OthersWhileSelected = 0.7f;
+
+	/**
+	 * On a light background (the scene's sky, not URammsUserSettings' dark background) the solid parts
+	 * are drawn in a darker shade of the colour, this much of it, and their opacity and the lines'
+	 * width are raised by LightBackgroundBoost: a light glow over a pale sky washes out.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Detection|Effects", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float LightBackgroundShade = 0.55f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Detection|Effects", meta = (ClampMin = "1.0"))
+	float LightBackgroundBoost = 1.5f;
+
+	/** The effects' mesh, rebuilt every tick at the world's origin. */
+	UPROPERTY(VisibleAnywhere, Category = "RAMMS|Detection")
+	TObjectPtr<UProceduralMeshComponent> Effects;
+
 	/**
 	 * Seconds since the robot last saw this object, or a negative number when the producer never
 	 * said. It is the age the producer sent PLUS the time since that push arrived, so a marker
@@ -422,6 +518,9 @@ protected:
 	/** Colour before any dimming: selected, or by where the position came from. */
 	FColor GetBaseColour() const;
 
+	/** Build this tick's effects into Effects (bEffects). */
+	void BuildEffects(float Brightness, float Staleness);
+
 private:
 	static TArray<TWeakObjectPtr<ARammsDetectionWorldMarker>> LiveMarkers;
 
@@ -429,6 +528,14 @@ private:
 
 	/** World time the current Detection arrived, so its age can keep running between pushes. */
 	double DetectionReceivedTime = 0.0;
+
+	/** Real time this marker appeared, and when it was last selected (negative: not selected). */
+	double AppearedTime = -1.0;
+	double SelectedTime = -1.0;
+
+	/** EffectMaterial with EffectIntensity applied. */
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> EffectInstance;
 };
 
 /**

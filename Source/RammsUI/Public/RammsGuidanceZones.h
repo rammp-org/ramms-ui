@@ -51,6 +51,8 @@
 #include "RammsGuidanceZones.generated.h"
 
 class ULineBatchComponent;
+class UMaterialInterface;
+class UProceduralMeshComponent;
 
 UENUM(BlueprintType)
 enum class ERammsZoneShape : uint8
@@ -214,11 +216,12 @@ public:
 	float FloorLift = 2.0f;
 
 	/**
-	 * Draw the outlines over whatever is in front of them, so a target behind the chair or an object
-	 * still shows where it is. The fills stay behind things.
+	 * Draw the outlines over whatever is in front of them, so a target hidden behind the chair or an
+	 * object still shows where it is. Off by default: with the effects' walls and beams a zone shows
+	 * round what hides it, and an outline drawn over the chair reads as in front of it.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Zones|Look")
-	bool bOutlinesThroughObjects = true;
+	bool bOutlinesThroughObjects = false;
 
 	/**
 	 * The chair's footprint, cm (length, width), for chair zones that send no size. The RAMMP Gen1
@@ -231,6 +234,75 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Zones|Chair")
 	FVector2D ChairFootprintOffset = FVector2D(-28.0f, 0.0f);
 
+	// -- Effects: chair targets and areas drawn as a game's objective zone ----------------------------
+
+	/**
+	 * Draw chair targets and areas as a game draws an objective zone: a glowing floor with a solid
+	 * outline (dashed and faint where the chair, an object or the map is in front of it), bright
+	 * corners and a soft halo, a light wall round the edge fading upward with a beam up each corner,
+	 * rings rising up the wall, and for a chair
+	 * target chevrons running off its front the way it should face. Once reached ("ok", or the chair
+	 * within tolerance) the rings and chevrons stop and the zone holds still. Off: the flat fill and
+	 * arrowhead. Boxes are drawn as before either way.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Zones|Effects")
+	bool bEffects = true;
+
+	/** Translucent, unlit, vertex colour (RGB glow, A opacity): M_ZoneGlow. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Zones|Effects")
+	TObjectPtr<UMaterialInterface> EffectMaterial;
+
+	/**
+	 * For the outline where something is in front of it (the chair, an object, the map): translucent,
+	 * no depth test, drawn only where the scene is nearer than the outline (M_ZoneGlowHidden). So the
+	 * outline is solid where it can be seen and dashed and faint where it is hidden.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Zones|Effects")
+	TObjectPtr<UMaterialInterface> HiddenMaterial;
+
+	/** The outline's width on the floor, cm (a chair target's front edge is drawn half as wide again). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Zones|Effects", meta = (ClampMin = "0.5"))
+	float OutlineWidth = 4.0f;
+
+	/** Draw the hidden parts of the outline (dashed, HiddenOpacity). Off: hidden parts are just hidden. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Zones|Effects")
+	bool bShowHiddenOutline = true;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Zones|Effects", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float HiddenOpacity = 0.6f;
+
+	/**
+	 * How bright the effects are (the material's Intensity). Over 1 washes the colours towards white on
+	 * a light scene; under 1 darkens them.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Zones|Effects", meta = (ClampMin = "0.0"))
+	float EffectIntensity = 1.0f;
+
+	/** The light wall's height round a chair target, and round an area, cm. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Zones|Effects", meta = (ClampMin = "0.0"))
+	float ChairWallHeight = 70.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Zones|Effects", meta = (ClampMin = "0.0"))
+	float AreaWallHeight = 40.0f;
+
+	/** The wall's opacity at the floor (it fades to nothing at the top). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Zones|Effects", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float WallOpacity = 0.7f;
+
+	/** Rings rising up the wall at once, and the seconds one takes to rise. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Zones|Effects", meta = (ClampMin = "0", ClampMax = "8"))
+	int32 RingCount = 3;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Zones|Effects", meta = (ClampMin = "0.1"))
+	float RingPeriod = 1.8f;
+
+	/** Chevrons off a chair target's front, and the seconds a wave takes to run along them. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Zones|Effects", meta = (ClampMin = "0", ClampMax = "6"))
+	int32 ChevronCount = 3;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Zones|Effects", meta = (ClampMin = "0.1"))
+	float ChevronPeriod = 1.2f;
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
@@ -239,6 +311,17 @@ protected:
 	UPROPERTY(VisibleAnywhere, Category = "RAMMS|Zones")
 	TObjectPtr<ULineBatchComponent> Lines;
 
+	/** The effects' mesh, rebuilt every tick. */
+	UPROPERTY(VisibleAnywhere, Category = "RAMMS|Zones")
+	TObjectPtr<UProceduralMeshComponent> Effects;
+
+	/** EffectMaterial and HiddenMaterial with EffectIntensity applied. */
+	UPROPERTY(Transient)
+	TObjectPtr<class UMaterialInstanceDynamic> EffectInstance;
+
+	UPROPERTY(Transient)
+	TObjectPtr<class UMaterialInstanceDynamic> HiddenInstance;
+
 private:
 	/** The zone's frame in the world, or false when it has none now (no box of its object). */
 	bool ResolveFrame(const FRammsGuidanceZone& Zone, FTransform& OutFrame) const;
@@ -246,7 +329,14 @@ private:
 	bool ResolveZone(const FRammsGuidanceZone& Zone, FTransform& OutZone) const;
 	bool ChairWithin(const FRammsGuidanceZone& Zone, const FTransform& ZoneWorld) const;
 	FColor ColourOf(ERammsZoneState State) const;
-	void DrawZone(const FRammsGuidanceZone& Zone, const FTransform& ZoneWorld, double Time);
+	void DrawZone(const FRammsGuidanceZone& Zone, const FTransform& ZoneWorld, double Time, struct FRammsGlowMesh& Mesh,
+		struct FRammsGlowMesh& Hidden);
+	/**
+	 * A floor zone's effects (bEffects): floor glow, outline, corners, wall, rings, and chevrons for a
+	 * chair target; and into Hidden, the outline again, dashed, for where it is behind something.
+	 */
+	void BuildEffects(struct FRammsGlowMesh& Mesh, struct FRammsGlowMesh& Hidden, const FTransform& Centre,
+		const FVector2D& Size, const FColor& Base, bool bReached, bool bChair, double Time) const;
 	void DrawFloorRect(const FTransform& Centre, const FVector2D& Size, const FColor& Fill, const FColor& Line);
 	void DrawOutline(const FVector& Start, const FVector& End, const FColor& Colour, float Thickness);
 

@@ -493,7 +493,7 @@ The main screen no longer has the scene camera's view and POIs (`URammsSceneCame
 
 The bridge's `selected_instance_id` is drawn the same way wherever the object is, in the colour of its 3D box (`ARammsDetectionWorldMarker::SelectedColour`, amber), with the other objects dimmed:
 
-- **3D boxes** (`URammsDetectionWorldMarkers`): as before. Each box (`ARammsDetectionWorldMarker`) is drawn by a `ULineBatchComponent` of its own (`Lines`), redrawn every tick, so Shipping builds draw the boxes too (`DrawDebug*`, which drew them before, is compiled out of Shipping). Only the optional debug label (`bDrawDebugLabel`, off) is still debug text.
+- **3D boxes** (`URammsDetectionWorldMarkers`): each box (`ARammsDetectionWorldMarker`) is drawn the way a game draws a point of interest (`bEffects`, on by default). See [3D boxes as points of interest](#3d-boxes-as-points-of-interest) below. With `bEffects` off it is drawn as before: a translucent fill and a wire box from a `ULineBatchComponent` of its own (`Lines`), redrawn every tick. Neither uses `DrawDebug*`, which Shipping compiles out, so Shipping builds draw the boxes too. Only the optional debug label (`bDrawDebugLabel`, off) is still debug text.
 - **Markers on a camera image** (`URammsDetectionMarker`, placed by `URammsBoundingBoxOverlay`: the scene camera view and the portal's overlay camera). `URammsCameraWidget` gives the overlay each push's selection, and the overlay sets `bSelected` on that object's marker and `bOtherSelected` on the rest. After `OnDetectionSet`, `ApplySelectionStyle` draws the selected marker in `SelectedColour`, its label's text in `SelectedTextColour`, and dims the others to `UnselectedOpacity` (0.5). It is a `BlueprintNativeEvent`, so a marker Blueprint can draw selection its own way; `bShowSelection` off turns the default off. `RAMMS_DetectionMarker` used to show only its label, so a selected object looked like every other one there. Its name label is a pill (a rounded box with half-height ends), as the 3D labels (`URammsDetectionWorldLabels`) are; so are the labels `URammsBoundingBoxOverlay` paints itself when it has no marker class.
 - **Drawn boxes** (`URammsBoundingBoxOverlay` with `bDrawBoxes`, no marker class): the selected box in `SelectedBoxColor`, `SelectedLineScale` (2) times as thick; the others at `UnselectedBoxOpacity` (0.5).
 - **POIs** (`URammsDetectionPOILayer`): the selected POI is drawn as the 3D label is, its dot and label filled with `SelectedPOIColour` and its text in `SelectedPOITextColour` (`bHighlightSelectedPOI`), and the others are dimmed to `UnselectedPOIOpacity` as before. The selected POI used to be only the last one tapped on that layer. Now it also follows the bridge (`bFollowBridgeSelection`). When a push names a different object from the push before it, that object becomes the selected POI, or none for `""`. That covers the orchestrator answering a tap on a 3D box, a camera marker or the layer, and a deselect. A push that repeats the bridge's selection leaves a tap made since as it is.
@@ -504,6 +504,19 @@ Drawing a widget as selected (`FRammsSelectionTint`) needs nothing from the widg
 - the text on a filled label is drawn dark, as on the 3D labels. A rich text block is given a copy of its style set with every style in that colour, so text in a style of its own (`RAMMS_POI`'s `<body-sm-light>`) changes too.
 
 The designed look is put back when the object is no longer selected.
+
+### 3D boxes as points of interest
+
+With `bEffects` on (the default), `ARammsDetectionWorldMarker` draws its box like a game's point of interest, on a procedural mesh of its own (`Effects`) rebuilt every tick with `M_ZoneGlow`, the guidance zones' material (`EffectMaterial`). The tap box (`Bounds`) is unchanged, so what is drawn is still what can be tapped.
+
+- **Brackets:** a glowing L at each of the box's eight corners (`BracketFraction` of each edge, between `BracketMinLength` and `BracketMaxLength`), joined by faint edges (`EdgeOpacity`). Lines face the camera and keep the same width on screen near and far (`LineWidthPerDistance`, `GlowWidthPerDistance`).
+- **Sides** that fade upward (`SideOpacity`, `SelectedSideOpacity`), and a faint lid.
+- **A ring round its base** (`bBaseRing`, `BaseRingGap`): a rounded outline on whatever the object stands on, the floor or a counter, so a box reads as standing somewhere.
+- **Lock-on:** a new marker's brackets close in from outside while it fades in (`LockOnSeconds`, 0.35 s). A marker locks on again when it is selected.
+- **Selected:** brighter, wider and gently pulsing, with a light sweeping up through the box (`SweepPeriod`), a ring pinging out from its base, and a beam up from its top (`BeamHeight`, 0 for none) to find it from across the room. While one is selected the others keep `OthersWhileSelected` of their opacity, on top of `UnselectedBrightness`.
+- **Stale:** a marker fades towards `StaleBrightness` as before, and loses its glow as it goes, so an old memory reads flat next to a live detection.
+- **Light and dark backgrounds:** a glow over a pale sky washes out, so while `URammsUserSettings::bDarkBackground` is off the solid parts are drawn in a darker shade of the colour (`LightBackgroundShade`), more opaque and wider (`LightBackgroundBoost`).
+- `EffectIntensity` sets the material's brightness. Colours are the marker's own (`SentColour`, `DerivedColour`, `SelectedColour`).
 
 ## Guidance zones — `ARammsGuidanceZones`
 
@@ -541,10 +554,14 @@ Places in the 3D view that an engine shows the user, such as "put the chair here
   - `box` is an oriented box.
   - `chair` is where the chair should end up: its footprint on the floor with its base_link at `position_m`, turned by the yaw, and a filled arrowhead off the front edge for the way it should face. While the chair is within `tolerance_m` and `tolerance_deg` of it, the zone is drawn green whatever its `state` (`IsChairInPosition`). The footprint is `ChairFootprintSize` (120 × 71 cm, the RAMMP Gen1 model's base without its arm) about `ChairFootprintOffset` (28 cm behind base_link).
   - `area` and `chair` lie on the floor whatever their frame's height.
-- **Look:**
-  - Fills pulse while a zone is still to be reached (`FillOpacity`, `PulseOpacity`, `PulseRate`) and hold still when it's "ok".
-  - Outlines are drawn over whatever is in front of them (`bOutlinesThroughObjects`), so a target behind the chair still shows.
-  - Zones are drawn with a line batch of their own, so Shipping builds draw them too.
+- **Look:** chair targets and areas are drawn like a game's objective zone (`bEffects`, on by default):
+  - A glowing floor that brightens towards the edge, a solid outline with bright corners and a soft halo, and a light wall round the edge fading upward with a beam up each corner (`ChairWallHeight`, `AreaWallHeight`, `WallOpacity`, `OutlineWidth`).
+  - While the zone is still to be reached it breathes (`PulseRate`), rings rise up its wall (`RingCount`, `RingPeriod`), and a chair target has chevrons running off its front the way the chair should face (`ChevronCount`, `ChevronPeriod`). Once it's "ok" (or the chair is in position) they stop and the zone holds still, a little brighter.
+  - Where the chair, an object or the map is in front of the outline, that part is drawn again dashed and faint (`bShowHiddenOutline`, `HiddenOpacity`), so you can tell what is behind something from what is in front of it. This uses the scene's depth, so anything opaque counts.
+  - `EffectIntensity` sets how bright the effects are. They work on both the light and the dark background.
+  - The effects are one procedural mesh (`Effects`) built each tick with two materials in `/RammsUI/Materials`: `M_ZoneGlow` (unlit, translucent, vertex colour) and `M_ZoneGlowHidden` (no depth test, drawn only where the scene is nearer). A project that packages RammsUI has to cook that folder (RammpUI lists it in `DirectoriesToAlwaysCook`).
+  - With `bEffects` off, zones are drawn as before: a flat fill that pulses (`FillOpacity`, `PulseOpacity`, `PulseRate`), an outline (over whatever is in front of it with `bOutlinesThroughObjects`) and an arrowhead off a chair target's front.
+  - Boxes, and the outlines without effects, are drawn with a line batch of their own. Nothing here uses debug drawing, so Shipping builds draw zones too.
 - **Labels:** drawn by `URammsDetectionWorldLabels` with the 3D boxes' labels and spread with them. Tapping one selects nothing.
 - **For tests:** `GetZones`, `GetZoneWorldTransform`, and `URammsGuidanceZonesSubsystem::GetZonesActor`.
 
