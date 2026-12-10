@@ -6,7 +6,7 @@
 //
 // Preset exposes:
 //   Functions:  UpdatePanel, UpdateDetectedObjects, UpdateWorldState, OpenCameraFeed,
-//               CloseCameraFeed, PollUIEvents
+//               CloseCameraFeed, PollUIEvents, UpdateGuidanceZones
 //   Property:   UIEventsJson
 //
 // It also keeps the presets that bind it loaded (KeptPresets). A preset references its actors,
@@ -43,6 +43,14 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "Ramms Bridge|Inbound")
 	void UpdateWorldState(const FString& WorldStateJSON);
+
+	/**
+	 * Guidance zones sent on their own: {"zones": [...]} (RammsGuidanceZones.h has the format). They
+	 * replace the zones sent this way before; an empty list clears them. Zones in a panel's JSON come
+	 * with UpdatePanel instead, and the two sets are drawn together.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Ramms Bridge|Inbound")
+	void UpdateGuidanceZones(const FString& ZonesJSON);
 
 	/** Asks the UI to show the camera feed. Takes no parameters. */
 	UFUNCTION(BlueprintCallable, Category = "Ramms Bridge|Inbound")

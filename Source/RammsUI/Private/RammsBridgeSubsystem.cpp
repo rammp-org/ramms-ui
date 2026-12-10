@@ -41,6 +41,7 @@ void URammsBridgeSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 void URammsBridgeSubsystem::ResetSessionState()
 {
 	LastPanelJson.Empty();
+	LastGuidanceZonesJson.Empty();
 	bLastPanelWasUpdate = false;
 	LastDetectedObjects = FRammsBridgeDetectedObjects();
 	LastDetectedObjectsJson.Empty();
@@ -61,6 +62,7 @@ void URammsBridgeSubsystem::Deinitialize()
 
 	OnPanelJson.Clear();
 	OnDetectedObjectsJson.Clear();
+	OnGuidanceZonesJson.Clear();
 	OnDetectedObjects.Clear();
 	OnCameraFeedRequested.Clear();
 	OnUIEventsJsonChanged.Clear();
@@ -184,6 +186,12 @@ void URammsBridgeSubsystem::BroadcastPanelJson(const FString& PanelJson)
 	const bool bWasUpdate = bLastPanelWasUpdate;
 	OnPanelJson.Broadcast(PanelJson);
 	bLastPanelWasUpdate = bWasUpdate;
+}
+
+void URammsBridgeSubsystem::BroadcastGuidanceZonesJson(const FString& ZonesJson)
+{
+	LastGuidanceZonesJson = ZonesJson;
+	OnGuidanceZonesJson.Broadcast(ZonesJson);
 }
 
 void URammsBridgeSubsystem::BroadcastDetectedObjectsJson(const FString& DetectedObjectsJson)

@@ -8,6 +8,7 @@
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
 #include "RammsDetectionWorldMarkers.h"
+#include "RammsGuidanceZones.h"
 #include "RammsSettingsSubsystem.h"
 #include "Rendering/DrawElements.h"
 #include "Styling/CoreStyle.h"
@@ -28,6 +29,10 @@ namespace RammsDetectionWorldLabels
 		/** Where the label's box is on screen: the middle of the pill's bottom edge, unmoved. */
 		FVector2D	 Anchor = FVector2D::ZeroVector;
 		bool		 bSelected = false;
+		/** A guidance zone's label: placed after the selected object's, before the rest. */
+		bool		 bZone = false;
+		/** Where it was put last time is kept under this (Places). */
+		FString		 PlaceKey;
 		/** How far the label is drawn from its place above its box (spreading). */
 		FVector2D	 Offset = FVector2D::ZeroVector;
 	};
@@ -258,6 +263,47 @@ int32 URammsDetectionWorldLabels::NativePaint(const FPaintArgs& Args, const FGeo
 		Label.Marker = const_cast<ARammsDetectionWorldMarker*>(Marker);
 		Label.Anchor = LocalPosition;
 		Label.bSelected = Marker->GetDetection().bSelected;
+		Label.PlaceKey = FString::Printf(TEXT("marker:%u"), Marker->GetUniqueID());
+	}
+
+	// The guidance zones' labels, in the zone's colour, spread with the boxes' labels. They select nothing.
+	for (const TWeakObjectPtr<ARammsGuidanceZones>& Entry : ARammsGuidanceZones::GetLive())
+	{
+		const ARammsGuidanceZones* Zones = Entry.Get();
+		if (!IsValid(Zones) || Zones->GetWorld() != World)
+		{
+			continue;
+		}
+		TArray<FRammsGuidanceZoneLabel> ZoneLabels;
+		Zones->GetLabels(ZoneLabels);
+		for (FRammsGuidanceZoneLabel& ZoneLabel : ZoneLabels)
+		{
+			FVector2D LocalPosition = FVector2D::ZeroVector;
+			if (!UWidgetLayoutLibrary::ProjectWorldLocationToWidgetPosition(Controller, ZoneLabel.WorldLocation, LocalPosition, false))
+			{
+				continue;
+			}
+			FString Text = bUppercaseLabels ? ZoneLabel.Text.ToUpper() : ZoneLabel.Text;
+			const FVector2D TextSize = FontMeasure->Measure(Text, CachedLabelFont);
+			const FVector2D PlateSize(TextSize.X + LabelPadding.X * 2.0f, TextSize.Y + LabelPadding.Y * 2.0f);
+			const FVector2D PlatePosition(LocalPosition.X - PlateSize.X * 0.5f, LocalPosition.Y - PlateSize.Y);
+			if (LocalSize.X > 0.0f && LocalSize.Y > 0.0f
+				&& (PlatePosition.X + PlateSize.X < 0.0f || PlatePosition.X > LocalSize.X
+					|| PlatePosition.Y + PlateSize.Y < 0.0f || PlatePosition.Y > LocalSize.Y))
+			{
+				continue;
+			}
+			RammsDetectionWorldLabels::FPendingLabel& Label = Pending.AddDefaulted_GetRef();
+			Label.Text = MoveTemp(Text);
+			Label.PlatePosition = PlatePosition;
+			Label.PlateSize = PlateSize;
+			Label.TextSize = TextSize;
+			Label.PlateColour = ZoneLabel.Colour;
+			Label.DistanceSquared = FVector::DistSquared(ZoneLabel.WorldLocation, CameraLocation);
+			Label.Anchor = LocalPosition;
+			Label.bZone = true;
+			Label.PlaceKey = ZoneLabel.Key;
+		}
 	}
 
 	// ── Spreading ──
@@ -280,6 +326,10 @@ int32 URammsDetectionWorldLabels::NativePaint(const FPaintArgs& Args, const FGeo
 			{
 				return Pending[A].bSelected;
 			}
+			if (Pending[A].bZone != Pending[B].bZone)
+			{
+				return Pending[A].bZone;
+			}
 			return Pending[A].DistanceSquared < Pending[B].DistanceSquared;
 		});
 
@@ -290,7 +340,7 @@ int32 URammsDetectionWorldLabels::NativePaint(const FPaintArgs& Args, const FGeo
 			RammsDetectionWorldLabels::FPendingLabel& Label = Pending[Index];
 			FVector2D								  Target = FVector2D::ZeroVector;
 			int32									  Chosen = 0;
-			FLabelPlace*							  Known = Places.Find(Label.Marker);
+			FLabelPlace*							  Known = Places.Find(Label.PlaceKey);
 
 			if (bSpreadLabels)
 			{
@@ -378,7 +428,7 @@ int32 URammsDetectionWorldLabels::NativePaint(const FPaintArgs& Args, const FGeo
 			if (!Known)
 			{
 				// A label that has just appeared starts where it belongs rather than gliding in.
-				Known = &Places.Add(Label.Marker);
+				Known = &Places.Add(Label.PlaceKey);
 				Known->Offset = Target;
 			}
 			else
@@ -393,7 +443,7 @@ int32 URammsDetectionWorldLabels::NativePaint(const FPaintArgs& Args, const FGeo
 		// Forget the labels not drawn this time (gone, culled or hidden): one that comes back is placed afresh.
 		for (auto It = Places.CreateIterator(); It; ++It)
 		{
-			if (!It.Key().IsValid() || It.Value().LastSeen != Now)
+			if (It.Value().LastSeen != Now)
 			{
 				It.RemoveCurrent();
 			}

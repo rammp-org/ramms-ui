@@ -505,6 +505,49 @@ Drawing a widget as selected (`FRammsSelectionTint`) needs nothing from the widg
 
 The designed look is put back when the object is no longer selected.
 
+## Guidance zones — `ARammsGuidanceZones`
+
+Places in the 3D view that an engine shows the user, such as "put the chair here" or "stop anywhere in here". A zone can be placed relative to the chair, the room's map or a detected object. `URammsGuidanceZonesSubsystem` (game and PIE worlds) feeds them to the world's `ARammsGuidanceZones`, and spawns one if the level has none. Place one in a level to change how zones look.
+
+**Sending them.** Both routes take the same JSON:
+
+- **In the engine's panel:** a `"zones"` list in the panel JSON (`RequestUserInput` / `UpdateUserInputPanel`). The bridge relays panel JSON to `UpdatePanel` unchanged, so this works through the bridge as it is. The zones show while that panel is up. Every panel push replaces them, and a panel without `"zones"` clears them.
+- **On their own:** `ARammsBridgeReceiver::UpdateGuidanceZones` with `{"zones": [...]}`. It replaces the zones sent this way before, and an empty list clears them. It is in `RCP_RammsBridge` as **Update Guidance Zones** (parameter `ZonesJSON`), next to Update Panel. A packaged project has to allow it, as it does the receiver's other functions (`+CustomAllowedRemoteFunctionCalls` in `DefaultRemoteControl.ini`). The two sets are drawn together.
+
+**One zone.** Units are metres and degrees, in ROS axes (x forward, y left, z up):
+
+```jsonc
+{
+  "zone_id": "dock",                        // stable id
+  "shape": "chair",                         // "chair" | "area" | "box"; default "area"
+  "frame": "object",                        // "robot" (base_link) | "map" | "object"; default "robot",
+                                            //   or "object" when instance_id is sent
+  "instance_id": "fridge_1",                // frame "object": a detected object's 3D box
+  "position_m": {"X": 1.1, "Y": 0.0, "Z": 0.0},
+  "yaw_deg": 180,                           // or "orientation": {"X","Y","Z","W"}
+  "size_m": {"X": 0.5, "Y": 0.5, "Z": 0.3}, // FULL size; chair: the chair's footprint when absent
+  "label": "Park here",                     // drawn with the 3D boxes' labels, in the zone's colour
+  "state": "target",                        // "target" (blue) | "ok" (green) | "warning" (amber) | "avoid" (red)
+  "tolerance_m": 0.10, "tolerance_deg": 10  // chair: within these, it is drawn "ok"
+}
+```
+
+- **Frames:**
+  - `robot` is the chair's own frame, which is the UI's world: the chair stays put and the room moves around it.
+  - `map` is the mapper's frame, placed by the robot pose that `ARammsMapMesh` receives (`GetMapToWorld`), so the zone stays fixed in the room. Without a map, or before the first pose arrives, it is the robot's frame.
+  - `object` uses the object's 3D box: origin at the box's centre and the box's own axes (x is the object's forward). The zone follows the box, and isn't drawn while no box with that `instance_id` is in the scene.
+- **Shapes:**
+  - `area` is a rectangle on the floor (`size_m` X by Y, turned by the yaw).
+  - `box` is an oriented box.
+  - `chair` is where the chair should end up: its footprint on the floor with its base_link at `position_m`, turned by the yaw, and a filled arrowhead off the front edge for the way it should face. While the chair is within `tolerance_m` and `tolerance_deg` of it, the zone is drawn green whatever its `state` (`IsChairInPosition`). The footprint is `ChairFootprintSize` (120 × 71 cm, the RAMMP Gen1 model's base without its arm) about `ChairFootprintOffset` (28 cm behind base_link).
+  - `area` and `chair` lie on the floor whatever their frame's height.
+- **Look:**
+  - Fills pulse while a zone is still to be reached (`FillOpacity`, `PulseOpacity`, `PulseRate`) and hold still when it's "ok".
+  - Outlines are drawn over whatever is in front of them (`bOutlinesThroughObjects`), so a target behind the chair still shows.
+  - Zones are drawn with a line batch of their own, so Shipping builds draw them too.
+- **Labels:** drawn by `URammsDetectionWorldLabels` with the 3D boxes' labels and spread with them. Tapping one selects nothing.
+- **For tests:** `GetZones`, `GetZoneWorldTransform`, and `URammsGuidanceZonesSubsystem::GetZonesActor`.
+
 ## Zoom without a pinch — `IRammsCameraZoom`
 
 A camera the operator can zoom from the HUD implements `IRammsCameraZoom` (`GetCameraZoom`, `SetCameraZoom`, `ResetCameraZoom`; 0 is all the way out, 1 all the way in), on itself or on a component. `URammsCameraZoomLibrary` finds it on the first player's view target and calls it. Two controls use it:

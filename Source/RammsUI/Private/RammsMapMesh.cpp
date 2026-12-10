@@ -545,3 +545,9 @@ void ARammsMapMesh::SetStatus(const FString& NewStatus)
 	}
 	Status = NewStatus;
 }
+
+bool ARammsMapMesh::GetMapToWorld(FTransform& OutTransform) const
+{
+	OutTransform = MapRoot ? MapRoot->GetComponentTransform() : GetActorTransform();
+	return bHavePose && bFollowPose;
+}

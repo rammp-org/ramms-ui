@@ -29,6 +29,9 @@
 // A label is a way to select its object, as its box is: the tap layer asks FindLabelMarkerAt, before
 // it traces the scene, whether a press landed on a label drawn here, and taps that label's marker.
 //
+// It also draws the guidance zones' labels (ARammsGuidanceZones), in the zone's colour, spread with
+// the boxes' labels; those select nothing.
+//
 // Put it in the HUD above the tap layer and below the panels: it is SelfHitTestInvisible, so it
 // never takes a press meant for the layer beneath it, and a panel that overlaps it still wins.
 
@@ -180,5 +183,6 @@ private:
 		FVector2D Target = FVector2D::ZeroVector;
 		double	  LastSeen = 0.0;
 	};
-	mutable TMap<TWeakObjectPtr<ARammsDetectionWorldMarker>, FLabelPlace> Places;
+	/** By the label's key: a marker's, or a guidance zone's. */
+	mutable TMap<FString, FLabelPlace> Places;
 };
