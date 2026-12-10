@@ -363,7 +363,7 @@ void URammsSettingsSlider::NativeOnInitialized()
 		SliderSlot->SetVerticalAlignment(VAlign_Center);
 	}
 
-	USizeBox* ValueBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+	ValueBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
 	ValueBox->SetMinDesiredWidth(150.0f);
 	ValueText = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
 	ValueText->SetFont(Font(ValueTextSize, TEXT("Medium")));
@@ -375,6 +375,41 @@ void URammsSettingsSlider::NativeOnInitialized()
 		ValueSlot->SetVerticalAlignment(VAlign_Center);
 		ValueSlot->SetPadding(FMargin(20.0f, 0.0f, 4.0f, 0.0f));
 	}
+}
+
+void URammsSettingsSlider::SetValueMinWidth(float Width)
+{
+	if (ValueBox)
+	{
+		ValueBox->SetMinDesiredWidth(Width);
+	}
+}
+
+void URammsSettingsSlider::SetSwatch(TFunction<FLinearColor(float)> InColour)
+{
+	SwatchColour = MoveTemp(InColour);
+	UHorizontalBox* Line = Cast<UHorizontalBox>(WidgetTree ? WidgetTree->RootWidget : nullptr);
+	if (!Swatch && Line)
+	{
+		constexpr float Size = 34.0f;
+		USizeBox*		Box = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+		Box->SetWidthOverride(Size);
+		Box->SetHeightOverride(Size);
+		Swatch = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
+		// A ring round it so a colour close to the card's still shows as a dot.
+		FSlateBrush Dot = RoundedBrush(FLinearColor::White, Size * 0.5f);
+		Dot.OutlineSettings.Color = FSlateColor(FLinearColor(1.0f, 1.0f, 1.0f, 0.55f));
+		Dot.OutlineSettings.Width = 2.0f;
+		Swatch->SetBrush(Dot);
+		Box->SetContent(Swatch);
+		// Between the track and the value.
+		if (UHorizontalBoxSlot* DotSlot = Cast<UHorizontalBoxSlot>(Line->InsertChildAt(1, Box)))
+		{
+			DotSlot->SetVerticalAlignment(VAlign_Center);
+			DotSlot->SetPadding(FMargin(20.0f, 0.0f, 0.0f, 0.0f));
+		}
+	}
+	ShowIndex(ShownIndex);
 }
 
 void URammsSettingsSlider::Setup(const TArray<float>& InValues, TFunction<FText(float)> InFormat)
@@ -503,6 +538,10 @@ void URammsSettingsSlider::ShowIndex(int32 Index)
 	if (ValueText)
 	{
 		ValueText->SetText(Format ? Format(Values[ShownIndex]) : FText::AsNumber(Values[ShownIndex]));
+	}
+	if (Swatch && SwatchColour)
+	{
+		Swatch->SetBrushColor(SwatchColour(Values[ShownIndex]));
 	}
 	if (FillRow && FillRow->GetChildrenCount() == 2)
 	{

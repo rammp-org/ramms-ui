@@ -39,10 +39,12 @@
 #include "GameFramework/Actor.h"
 #include "Async/Future.h"
 #include "RammsStreamMeshBlocks.h"
+#include "RammsUserSettings.h"
 #include "RammsMapMesh.generated.h"
 
 class UDynamicMeshComponent;
 class UMaterialInterface;
+class UMaterialInstanceDynamic;
 struct FRammsStreamMessage;
 
 namespace UE::Geometry
@@ -113,6 +115,112 @@ public:
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "RAMMS|Map")
 	bool bShowMap = true;
+
+	// -- Style -------------------------------------------------------------------
+
+	/**
+	 * How the map is coloured (Settings > 3D view > Map style, set through SetMapStyle):
+	 *  - Colour: Material, or M_PGM_VertexColor, the mapper's colours as they are.
+	 *  - Muted, Flat and Scan: StyleMaterial (M_MapStyle), its parameters set for each. Each chunk's
+	 *    triangles carry their corners' barycentric coordinates in UV 0 for Scan's lines.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "RAMMS|Map|Style")
+	ERammsMapStyle Style = ERammsMapStyle::Colour;
+
+	/** Muted: how much of the colour is kept, 0 to 1. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "RAMMS|Map|Style", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float ColourAmount = 0.3f;
+
+	/** Unlit, the styles' look from vertex colour, normal, barycentrics and parameters: M_MapStyle. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "RAMMS|Map|Style")
+	TObjectPtr<UMaterialInterface> StyleMaterial;
+
+	/**
+	 * Muted also fades the map this much towards a quiet grey, lighter on the light background and
+	 * darker on the dark one, so the boxes and zones over it stand out more.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Map|Style", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float MutedFade = 0.3f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Map|Style")
+	FLinearColor MutedFadeColour = FLinearColor(0.6f, 0.62f, 0.66f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Map|Style")
+	FLinearColor MutedFadeColourDark = FLinearColor(0.08f, 0.09f, 0.11f);
+
+	/** Scan: how bright the triangles' lines are. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Map|Style", meta = (ClampMin = "0.0"))
+	float ScanLinesBrightness = 0.7f;
+
+	/** Flat: a hue in degrees for its colour, or negative for FlatColour / FlatColourDark (grey). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "RAMMS|Map|Style", meta = (ClampMin = "-1.0", ClampMax = "360.0"))
+	float FlatHue = -1.0f;
+
+	/**
+	 * Flat: how opaque the map is. Under 1 it is drawn with TranslucentStyleMaterial, so the boxes, zones
+	 * and surfaces behind it show through (it writes no depth then, and draws before the other
+	 * see-through things: its chunks' translucency sort priority is -1).
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "RAMMS|Map|Style", meta = (ClampMin = "0.1", ClampMax = "1.0"))
+	float FlatOpacity = 1.0f;
+
+	/** M_MapStyle's see-through twin, with an Opacity parameter: M_MapStyleTranslucent. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "RAMMS|Map|Style")
+	TObjectPtr<UMaterialInterface> TranslucentStyleMaterial;
+
+	/** Flat's colour for a hue (negative: grey), on the dark background or the light: what the map
+	 *  draws before shading, and what the settings panel's swatch shows. */
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Map")
+	FLinearColor GetFlatColour(float Hue, bool bDark) const;
+
+	/** Flat with a hue: its saturation, and its brightness on the light and the dark background (HSV, linear). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Map|Style", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float FlatHueSaturation = 0.45f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Map|Style", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float FlatHueValue = 0.5f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Map|Style", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float FlatHueValueDark = 0.3f;
+
+	/** Flat's grey, on the light and the dark background. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Map|Style")
+	FLinearColor FlatColour = FLinearColor(0.42f, 0.46f, 0.52f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Map|Style")
+	FLinearColor FlatColourDark = FLinearColor(0.26f, 0.29f, 0.34f);
+
+	/** Scan's surface and its lines (triangles, contours and the sweeping ring). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Map|Style")
+	FLinearColor ScanFillColour = FLinearColor(0.012f, 0.03f, 0.05f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Map|Style")
+	FLinearColor ScanLineColour = FLinearColor(0.05f, 0.55f, 0.85f);
+
+	/** Scan: how far the camera is before the triangles' lines start to fade, and over how far they go, cm. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Map|Style", meta = (ClampMin = "0.0"))
+	float ScanLinesFadeStart = 250.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Map|Style", meta = (ClampMin = "1.0"))
+	float ScanLinesFadeLength = 450.0f;
+
+	/** Scan: the contours' spacing in height, cm (0: none), and the sweep's speed (cm/s) and period (s). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Map|Style", meta = (ClampMin = "0.0"))
+	float ScanContourSpacing = 25.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Map|Style", meta = (ClampMin = "1.0"))
+	float ScanSweepSpeed = 250.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Map|Style", meta = (ClampMin = "0.1"))
+	float ScanSweepPeriod = 4.0f;
+
+	/** Colour the map: the style, Muted's colour amount, Flat's hue (negative: grey) and opacity, and whether the background is dark. */
+	UFUNCTION(BlueprintCallable, Category = "RAMMS|Map")
+	void SetMapStyle(ERammsMapStyle NewStyle, float NewColourAmount, float NewFlatHue, float NewFlatOpacity, bool bDarkBackground);
+
+	/** The material the chunks are drawn with now. */
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Map")
+	UMaterialInterface* GetLookMaterial() const;
 
 	/** Draw both sides of every triangle, or only the front: on every chunk now and every chunk made later. */
 	UFUNCTION(BlueprintCallable, Category = "RAMMS|Map")
@@ -276,4 +384,20 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInterface> DefaultMaterial;
+
+	/** StyleMaterial with the current style's parameters. */
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> StyleInstance;
+
+	/** TranslucentStyleMaterial with the same parameters, for Flat under full opacity. */
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> TranslucentInstance;
+
+	/** Whether the look is the see-through one now. */
+	bool IsSeeThrough() const;
+
+	bool bDarkBackground = false;
+
+	/** Set the style's parameters and put the look on every chunk. */
+	void ApplyStyle();
 };

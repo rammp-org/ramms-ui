@@ -12,6 +12,7 @@
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
 #include "Materials/MaterialInterface.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "RammsSettingsSubsystem.h"
 #include "RammsStreamProtocol.h"
 #include "RammsStreamingSubsystem.h"
@@ -35,6 +36,10 @@ ARammsMapMesh::ARammsMapMesh()
 	// In /RammsUI/Materials, which the game always cooks.
 	static ConstructorHelpers::FObjectFinder<UMaterialInterface> DefaultLook(TEXT("/RammsUI/Materials/M_PGM_VertexColor.M_PGM_VertexColor"));
 	DefaultMaterial = DefaultLook.Object;
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> StyleLook(TEXT("/RammsUI/Materials/M_MapStyle.M_MapStyle"));
+	StyleMaterial = StyleLook.Object;
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> SeeThroughLook(TEXT("/RammsUI/Materials/M_MapStyleTranslucent.M_MapStyleTranslucent"));
+	TranslucentStyleMaterial = SeeThroughLook.Object;
 }
 
 // -- Conversion ---------------------------------------------------------------------------------
@@ -92,8 +97,12 @@ void ARammsMapMesh::BuildChunk(const TArray<TSharedPtr<const FBlock>>& Blocks, F
 	Mesh = FDynamicMesh3();
 	Mesh.EnableAttributes();
 	Mesh.Attributes()->EnablePrimaryColors();
+	Mesh.Attributes()->SetNumUVLayers(1);
 	UE::Geometry::FDynamicMeshColorOverlay*	 Colors = Mesh.Attributes()->PrimaryColors();
 	UE::Geometry::FDynamicMeshNormalOverlay* Normals = Mesh.Attributes()->PrimaryNormals();
+	// Each triangle's corners' barycentric coordinates, (1,0), (0,1) and (0,0): M_MapStyle draws the
+	// triangles' edges from them (Scan). Three of its own a triangle, so no corner is shared.
+	UE::Geometry::FDynamicMeshUVOverlay* Corners = Mesh.Attributes()->GetUVLayer(0);
 
 	TArray<int32> Vid, Eid;
 	for (const TSharedPtr<const FBlock>& Block : Blocks)
@@ -118,6 +127,8 @@ void ARammsMapMesh::BuildChunk(const TArray<TSharedPtr<const FBlock>>& Blocks, F
 			{
 				Colors->SetTriangle(T, Elements);
 				Normals->SetTriangle(T, Elements);
+				Corners->SetTriangle(T, FIndex3i(Corners->AppendElement(FVector2f(1.0f, 0.0f)),
+											Corners->AppendElement(FVector2f(0.0f, 1.0f)), Corners->AppendElement(FVector2f(0.0f, 0.0f))));
 			}
 			return T;
 		};
@@ -178,6 +189,121 @@ void ARammsMapMesh::SetTwoSided(bool bEnable)
 		if (Pair.Value)
 		{
 			Pair.Value->SetTwoSided(bEnable); // remakes its render state only when it changes
+		}
+	}
+}
+
+void ARammsMapMesh::SetMapStyle(ERammsMapStyle NewStyle, float NewColourAmount, float NewFlatHue, float NewFlatOpacity, bool bDark)
+{
+	Style = NewStyle;
+	ColourAmount = FMath::Clamp(NewColourAmount, 0.0f, 1.0f);
+	FlatHue = NewFlatHue;
+	FlatOpacity = FMath::Clamp(NewFlatOpacity, 0.1f, 1.0f);
+	bDarkBackground = bDark;
+	ApplyStyle();
+}
+
+FLinearColor ARammsMapMesh::GetFlatColour(float Hue, bool bDark) const
+{
+	if (Hue < 0.0f)
+	{
+		return bDark ? FlatColourDark : FlatColour;
+	}
+	// HSVToLinearRGB takes the hue in R (degrees), saturation in G and value in B.
+	return FLinearColor(FMath::Fmod(Hue, 360.0f), FlatHueSaturation, bDark ? FlatHueValueDark : FlatHueValue).HSVToLinearRGB();
+}
+
+bool ARammsMapMesh::IsSeeThrough() const
+{
+	return Style == ERammsMapStyle::Flat && FlatOpacity < 0.999f && TranslucentInstance;
+}
+
+UMaterialInterface* ARammsMapMesh::GetLookMaterial() const
+{
+	if (IsSeeThrough())
+	{
+		return TranslucentInstance;
+	}
+	if (Style != ERammsMapStyle::Colour && StyleInstance)
+	{
+		return StyleInstance;
+	}
+	UMaterialInterface* Look = Material ? Material.Get() : DefaultMaterial.Get();
+	return Look ? Look : (GEngine ? GEngine->VertexColorMaterial.Get() : nullptr);
+}
+
+void ARammsMapMesh::ApplyStyle()
+{
+	if (Style != ERammsMapStyle::Colour && StyleMaterial)
+	{
+		if (!StyleInstance || StyleInstance->Parent != StyleMaterial)
+		{
+			StyleInstance = UMaterialInstanceDynamic::Create(StyleMaterial, this);
+		}
+		if (TranslucentStyleMaterial && (!TranslucentInstance || TranslucentInstance->Parent != TranslucentStyleMaterial))
+		{
+			TranslucentInstance = UMaterialInstanceDynamic::Create(TranslucentStyleMaterial, this);
+		}
+		// Everything off, then what this style turns on: Muted and Flat are the mapper's colours
+		// changed; Scan replaces them.
+		float		 Saturation = 1.0f, Flat = 0.0f, Fill = 0.0f, Shade = 0.0f, Lines = 0.0f, Contours = 0.0f, Sweep = 0.0f;
+		FLinearColor FlatTo = GetFlatColour(FlatHue, bDarkBackground);
+		switch (Style)
+		{
+			case ERammsMapStyle::Muted:
+				// Less colour, and faded a little towards a quiet grey (Flat's blend, with that grey).
+				Saturation = ColourAmount;
+				Flat = MutedFade;
+				FlatTo = bDarkBackground ? MutedFadeColourDark : MutedFadeColour;
+				Shade = 0.35f;
+				break;
+			case ERammsMapStyle::Flat:
+				Flat = 1.0f;
+				Shade = 1.0f;
+				break;
+			case ERammsMapStyle::Scan:
+				Fill = 1.0f;
+				Shade = 0.8f;
+				Lines = ScanLinesBrightness;
+				Contours = 1.0f;
+				Sweep = 1.0f;
+				break;
+			default:
+				break;
+		}
+		for (UMaterialInstanceDynamic* M : { StyleInstance.Get(), TranslucentInstance.Get() })
+		{
+			if (!M)
+			{
+				continue;
+			}
+			M->SetScalarParameterValue(TEXT("Saturation"), Saturation);
+			M->SetScalarParameterValue(TEXT("FlatAmount"), Flat);
+			M->SetVectorParameterValue(TEXT("FlatColor"), FlatTo);
+			M->SetScalarParameterValue(TEXT("FillAmount"), Fill);
+			M->SetVectorParameterValue(TEXT("FillColor"), ScanFillColour);
+			M->SetScalarParameterValue(TEXT("ShadeAmount"), Shade);
+			M->SetScalarParameterValue(TEXT("WireAmount"), Lines);
+			M->SetVectorParameterValue(TEXT("WireColor"), ScanLineColour);
+			M->SetScalarParameterValue(TEXT("WireFadeStart"), ScanLinesFadeStart);
+			M->SetScalarParameterValue(TEXT("WireFadeLength"), ScanLinesFadeLength);
+			M->SetScalarParameterValue(TEXT("ContourAmount"), ScanContourSpacing > 0.0f ? Contours : 0.0f);
+			M->SetScalarParameterValue(TEXT("ContourSpacing"), FMath::Max(ScanContourSpacing, 1.0f));
+			M->SetScalarParameterValue(TEXT("ScanAmount"), Sweep);
+			M->SetScalarParameterValue(TEXT("ScanSpeed"), ScanSweepSpeed);
+			M->SetScalarParameterValue(TEXT("ScanPeriod"), ScanSweepPeriod);
+		}
+		if (TranslucentInstance)
+		{
+			TranslucentInstance->SetScalarParameterValue(TEXT("Opacity"), FlatOpacity);
+		}
+	}
+	UMaterialInterface* Look = GetLookMaterial();
+	for (const TPair<FIntVector, TObjectPtr<UDynamicMeshComponent>>& Pair : ChunkComponents)
+	{
+		if (Pair.Value)
+		{
+			Pair.Value->SetMaterial(0, Look); // no change, no work
 		}
 	}
 }
@@ -521,12 +647,9 @@ UDynamicMeshComponent* ARammsMapMesh::MakeChunkComponent(const FIntVector& Chunk
 	Component->SetTwoSided(bTwoSided);
 	Component->SetVisibility(bShowMap);
 	Component->SetShadowsEnabled(false);
-	UMaterialInterface* Look = Material ? Material.Get() : DefaultMaterial.Get();
-	if (!Look && GEngine)
-	{
-		Look = GEngine->VertexColorMaterial;
-	}
-	Component->SetMaterial(0, Look);
+	// Drawn before the other see-through things (zones, boxes) when the map is see-through itself.
+	Component->SetTranslucentSortPriority(-1);
+	Component->SetMaterial(0, GetLookMaterial());
 	Component->RegisterComponent();
 	return Component;
 }

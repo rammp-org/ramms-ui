@@ -219,6 +219,22 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
 	void SetZoneStyle(ERammsEffectStyle Style);
 
+	/** How the 3D map is coloured: Colour, Muted, Flat or Scan. */
+	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
+	void SetMapStyle(ERammsMapStyle Style);
+
+	/** How much colour the Muted map keeps, 0 to 1. */
+	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
+	void SetMapColourAmount(float Amount);
+
+	/** The Flat map's colour: a hue in degrees, or negative for grey. */
+	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
+	void SetMapFlatHue(float Hue);
+
+	/** How opaque the Flat map is, 0.1 to 1. */
+	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
+	void SetMapFlatOpacity(float Opacity);
+
 	/** Every setting back to its default, saved and applied. */
 	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
 	void ResetToDefaults();

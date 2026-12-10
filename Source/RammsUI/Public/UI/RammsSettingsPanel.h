@@ -148,6 +148,26 @@ public:
 	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
 	URammsSettingsSwitch* GetMapTwoSidedControl() const { return MapTwoSidedControl; }
 
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
+	URammsSettingsSegmented* GetMapStyleControl() const { return MapStyleControl; }
+
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
+	URammsSettingsSlider* GetMapColourControl() const { return MapColourControl; }
+
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
+	URammsSettingsSlider* GetMapFlatColourControl() const { return MapFlatColourControl; }
+
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
+	URammsSettingsSlider* GetMapFlatOpacityControl() const { return MapFlatOpacityControl; }
+
+	/** Whether the Flat map's colour slider is shown (the map on, and Flat). */
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
+	bool IsMapFlatColourRowShown() const;
+
+	/** Whether the Muted map's colour slider is shown (the map on, and Muted). */
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
+	bool IsMapColourRowShown() const;
+
 	/** Whether the map's both-sides row is showing (it is while the map is on). */
 	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
 	bool AreMapRowsShown() const;
@@ -381,6 +401,26 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<URammsSettingsSwitch> MapTwoSidedControl;
+
+	UPROPERTY(Transient)
+	TObjectPtr<URammsSettingsSegmented> MapStyleControl;
+
+	UPROPERTY(Transient)
+	TObjectPtr<URammsSettingsSlider> MapColourControl;
+
+	UPROPERTY(Transient)
+	TObjectPtr<URammsSettingsSlider> MapFlatColourControl;
+
+	UPROPERTY(Transient)
+	TObjectPtr<URammsSettingsSlider> MapFlatOpacityControl;
+
+	/** The Flat map's colour slider's row: shown only while the map is on and Flat. */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UWidget>> MapFlatColourRows;
+
+	/** The Muted map's colour slider's row: shown only while the map is on and Muted. */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UWidget>> MapColourRows;
 
 	/** The map's both-sides row and its divider, shown only while the map is on. */
 	UPROPERTY(Transient)
