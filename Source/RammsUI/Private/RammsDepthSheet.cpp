@@ -37,6 +37,7 @@ struct ARammsDepthSheet::FBuildResult
 	TArray<FRammsDepthObjectBox> Boxes; // in the camera's frame until applied
 	ARammsDepthSheet::FBuildState State;
 	FIntPoint Grid = FIntPoint::ZeroValue;
+	float	  BoxMaxSize = 0.0f; // the block size the tracks were built with
 };
 
 namespace RammsDepthSheet
@@ -93,6 +94,25 @@ namespace RammsDepthSheet
 				ARammsDepthSheet::SetDepthSheetsEnabled(World, bOn);
 			}
 			UE_LOG(LogRammsDepthSheet, Display, TEXT("Depth sheet %s"), bOn ? TEXT("on") : TEXT("off"));
+		}));
+
+	static FAutoConsoleCommandWithWorldAndArgs DepthSheetBlockSizeCommand(
+		TEXT("Ramms.DepthSheet.BlockSize"),
+		TEXT("Depth sheet: the biggest block an object is drawn with, cm (BoxMaxSize). 0 draws each object as one box. "
+			 "No argument prints it."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World) {
+			if (!World)
+			{
+				return;
+			}
+			for (TActorIterator<ARammsDepthSheet> It(World); It; ++It)
+			{
+				if (Args.Num() > 0)
+				{
+					It->BoxMaxSize = FMath::Max(FCString::Atof(*Args[0]), 0.0f);
+				}
+				UE_LOG(LogRammsDepthSheet, Display, TEXT("%s: block size %.1f cm"), *It->GetName(), It->BoxMaxSize);
+			}
 		}));
 } // namespace RammsDepthSheet
 
@@ -574,6 +594,7 @@ void ARammsDepthSheet::TryStartBuild()
 	Input.BoxDepthGuess = BoxDepthGuess;
 	Input.MinBoxThickness = MinBoxThickness;
 	Input.BoxSnapDown = BoxSnapDown;
+	Input.BoxMaxSize = FMath::Max(BoxMaxSize, 0.0f);
 	Input.CameraRotation = Pose.GetRotation();
 
 	// Time since the last frame built, for the smoothing and the background's forgetting.
@@ -605,6 +626,11 @@ void ARammsDepthSheet::TryStartBuild()
 	{
 		FTransform Camera = Pose;
 		Camera.SetScale3D(FVector::OneVector);
+		if (TracksBoxMaxSize != Input.BoxMaxSize)
+		{
+			Tracks.Reset(); // the block size changed: boxes of the old size would hold on for BoxHoldSeconds
+			TracksBoxMaxSize = Input.BoxMaxSize;
+		}
 		Input.Tracks = Tracks;
 		for (FTrackedBox& Track : Input.Tracks)
 		{
@@ -619,6 +645,7 @@ void ARammsDepthSheet::TryStartBuild()
 	bBuildInFlight = true;
 	PendingBuild = Async(EAsyncExecution::ThreadPool, [Input = MoveTemp(Input), Pose, Grid]() -> TSharedPtr<FBuildResult> {
 		TSharedPtr<FBuildResult> Result = MakeShared<FBuildResult>();
+		Result->BoxMaxSize = Input.BoxMaxSize;
 		const double			 Start = FPlatformTime::Seconds();
 		BuildSheet(Input, Result->Mesh, &Result->Boxes, &Result->State);
 		Result->Pose = Pose;
@@ -643,6 +670,10 @@ void ARammsDepthSheet::ApplyBuild(FBuildResult& Result)
 	BackgroundPose = Pose;
 	BackgroundGrid = Result.Grid;
 	Tracks = MoveTemp(Result.State.Tracks);
+	if (Result.BoxMaxSize != TracksBoxMaxSize)
+	{
+		Tracks.Reset(); // built before the block size changed
+	}
 	for (FTrackedBox& Track : Tracks)
 	{
 		Track.Centre = Pose.TransformPosition(Track.Centre);
@@ -766,37 +797,10 @@ namespace RammsDepthSheet
 		TArray<FVector2D> Flat;
 		TArray<double>	  Heights, Behind;
 		TArray<float>	  Depths;
-		for (int32 Seed = 0; Seed < Cols * Rows; ++Seed)
-		{
-			if (Kind[Seed] != 1 || Visited[Seed])
-			{
-				continue;
-			}
-			Members.Reset();
-			Stack.Reset();
-			Stack.Add(Seed);
-			Visited[Seed] = true;
-			while (Stack.Num() > 0)
-			{
-				const int32 Cell = Stack.Pop(EAllowShrinking::No);
-				Members.Add(Cell);
-				const int32 Row = Cell / Cols, Col = Cell % Cols;
-				const int32 Next[4] = { Col > 0 ? Cell - 1 : -1, Col + 1 < Cols ? Cell + 1 : -1, Row > 0 ? Cell - Cols : -1,
-					Row + 1 < Rows ? Cell + Cols : -1 };
-				for (const int32 N : Next)
-				{
-					if (N >= 0 && Kind[N] == 1 && !Visited[N] && Joined(Grid[Cell], Grid[N]))
-					{
-						Visited[N] = true;
-						Stack.Add(N);
-					}
-				}
-			}
-			if (Members.Num() < Input.MinBoxSamples)
-			{
-				continue; // drawn as triangles
-			}
-
+		TMap<FIntVector, TArray<int32>> Blocks;
+		// The object's footprint turn: the smallest rectangle over its points flattened onto the floor plane,
+		// or squared to the line of sight for a round front. Sets bRound.
+		const auto FootprintAngle = [&](const TArray<int32>& Members, bool& bRoundOut) -> double {
 			// The object's points, flattened onto the floor plane (Forward, Side) and their heights.
 			Flat.Reset();
 			Heights.Reset();
@@ -837,7 +841,7 @@ namespace RammsDepthSheet
 			// lies on the footprint's edges, but a curve bows in from them. Fitted as faces, a ball came out
 			// half as deep as it is and turned. Round, the box is squared to the line of sight instead, and its
 			// hidden depth guessed from its width, as for a box seen face-on.
-			bool bRound = false;
+			bool bRound = false; // as bRoundOut
 			{
 				double MaxH = TNumericLimits<double>::Lowest(), MinH = TNumericLimits<double>::Max();
 				for (const double H : Heights)
@@ -879,6 +883,32 @@ namespace RammsDepthSheet
 						Lo = FVector2D::Min(Lo, Q);
 						Hi = FVector2D::Max(Hi, Q);
 					}
+				}
+			}
+			bRoundOut = bRound;
+			return BestAngle;
+		};
+
+		// One box over these samples, its footprint turned by Angle about up.
+		const auto FitBox = [&](const TArray<int32>& Members, double BestAngle, bool bRound) {
+			Flat.Reset();
+			Heights.Reset();
+			Depths.Reset();
+			for (const int32 Cell : Members)
+			{
+				const FVector P = PointAt(Cell, Grid[Cell]);
+				Flat.Add(FVector2D(P | Forward, P | Side));
+				Heights.Add(P | Up);
+				Depths.Add(Grid[Cell]);
+			}
+			FVector2D Lo(TNumericLimits<double>::Max()), Hi(TNumericLimits<double>::Lowest());
+			{
+				const FVector2D A(FMath::Cos(BestAngle), FMath::Sin(BestAngle)), B(-FMath::Sin(BestAngle), FMath::Cos(BestAngle));
+				for (const FVector2D& P : Flat)
+				{
+					const FVector2D Q(FVector2D::DotProduct(P, A), FVector2D::DotProduct(P, B));
+					Lo = FVector2D::Min(Lo, Q);
+					Hi = FVector2D::Max(Hi, Q);
 				}
 			}
 			const FVector2D Ax(FMath::Cos(BestAngle), FMath::Sin(BestAngle)), Bx(-FMath::Sin(BestAngle), FMath::Cos(BestAngle));
@@ -1018,6 +1048,65 @@ namespace RammsDepthSheet
 			Box.Depth = Depths[Depths.Num() / 2];
 			Box.GuessedDepth = static_cast<float>(NewFar - Far);
 			Box.Hits = 1;
+		};
+
+		for (int32 Seed = 0; Seed < Cols * Rows; ++Seed)
+		{
+			if (Kind[Seed] != 1 || Visited[Seed])
+			{
+				continue;
+			}
+			Members.Reset();
+			Stack.Reset();
+			Stack.Add(Seed);
+			Visited[Seed] = true;
+			while (Stack.Num() > 0)
+			{
+				const int32 Cell = Stack.Pop(EAllowShrinking::No);
+				Members.Add(Cell);
+				const int32 Row = Cell / Cols, Col = Cell % Cols;
+				const int32 Next[4] = { Col > 0 ? Cell - 1 : -1, Col + 1 < Cols ? Cell + 1 : -1, Row > 0 ? Cell - Cols : -1,
+					Row + 1 < Rows ? Cell + Cols : -1 };
+				for (const int32 N : Next)
+				{
+					if (N >= 0 && Kind[N] == 1 && !Visited[N] && Joined(Grid[Cell], Grid[N]))
+					{
+						Visited[N] = true;
+						Stack.Add(N);
+					}
+				}
+			}
+			if (Members.Num() < Input.MinBoxSamples)
+			{
+				continue; // drawn as triangles
+			}
+			bool		 bRound = false;
+			const double Angle = FootprintAngle(Members, bRound);
+			const float	 Block = Input.BoxMaxSize;
+			if (Block <= 0.0f)
+			{
+				FitBox(Members, Angle, bRound);
+				continue;
+			}
+			// Blocks no bigger than BoxMaxSize: the object's samples cut by a grid fixed to the levelled view
+			// (so a block stays where it is while the camera holds still), each fitted on its own but turned
+			// as the whole object is, so its blocks line up. A block with too few samples is left as triangles.
+			Blocks.Reset();
+			for (const int32 Cell : Members)
+			{
+				const FVector P = PointAt(Cell, Grid[Cell]);
+				const FIntVector Key(FMath::FloorToInt32((P | Forward) / Block), FMath::FloorToInt32((P | Side) / Block),
+					FMath::FloorToInt32((P | Up) / Block));
+				Blocks.FindOrAdd(Key).Add(Cell);
+			}
+			const int32 MinBlockSamples = FMath::Max(3, Input.MinBoxSamples / 2);
+			for (const TPair<FIntVector, TArray<int32>>& Piece : Blocks)
+			{
+				if (Piece.Value.Num() >= MinBlockSamples)
+				{
+					FitBox(Piece.Value, Angle, bRound);
+				}
+			}
 		}
 	}
 

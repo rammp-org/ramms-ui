@@ -215,6 +215,16 @@ public:
 	int32 MinBoxSamples = 8;
 
 	/**
+	 * The biggest block an object is drawn with (cm): the detail of the block look. An object larger than
+	 * this is built from several blocks, each over the samples in one cell of a grid this size (fixed to the
+	 * camera's levelled view, so blocks hold still while the camera does), all turned as the whole object is.
+	 * Smaller follows an object's shape more closely; 0 draws each object as one box. Console:
+	 * Ramms.DepthSheet.BlockSize <cm>.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Depth Sheet|Boxes", meta = (EditCondition = "bDrawObjectsAsBoxes", ClampMin = "0", UIMin = "0", UIMax = "100", Units = "cm"))
+	float BoxMaxSize = 15.0f;
+
+	/**
 	 * How deep to make a box the camera sees only the front of, as a fraction of its width: 1 makes
 	 * its footprint square, 0 keeps only what was seen (MinBoxThickness). It never reaches past the
 	 * background behind it. Not used when a side of the object is in view (seen from a corner): its
@@ -376,6 +386,7 @@ public:
 		float			  BoxDepthGuess = 1.0f;
 		float			  MinBoxThickness = 5.0f;
 		float			  BoxSnapDown = 25.0f;
+		float			  BoxMaxSize = 0.0f; // 0: one box per object
 		FQuat			  CameraRotation = FQuat::Identity; // world up, seen from the camera, is this's inverse applied to Z
 
 		/** Seconds since the last build's frame. */
@@ -459,6 +470,7 @@ private:
 	// Carried from build to build: the tracks (world space) and the remembered background, with the
 	// camera pose it was seen from and the grid it covers.
 	TArray<FTrackedBox> Tracks;
+	float				 TracksBoxMaxSize = 0.0f; // the block size Tracks were built with
 	TArray<float>		 Background;
 	TArray<float>		 BackgroundNear;
 	FTransform			 BackgroundPose;
