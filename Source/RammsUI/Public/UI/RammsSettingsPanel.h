@@ -197,6 +197,12 @@ public:
 	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
 	URammsSettingsSegmented* GetOverlayFitControl() const { return OverlayFitControl; }
 
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
+	URammsSettingsSegmented* GetBoxStyleControl() const { return BoxStyleControl; }
+
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
+	URammsSettingsSegmented* GetZoneStyleControl() const { return ZoneStyleControl; }
+
 	/** Whether Reset and Quit are stacked (the card too narrow for them side by side). */
 	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
 	bool AreActionsStacked() const { return bActionsStacked; }
@@ -412,6 +418,12 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<URammsSettingsSegmented> OverlayFitControl;
+
+	UPROPERTY(Transient)
+	TObjectPtr<URammsSettingsSegmented> BoxStyleControl;
+
+	UPROPERTY(Transient)
+	TObjectPtr<URammsSettingsSegmented> ZoneStyleControl;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> AddressText;

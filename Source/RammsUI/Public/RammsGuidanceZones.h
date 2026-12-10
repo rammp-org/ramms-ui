@@ -47,6 +47,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "RammsUserSettings.h"
 #include "Subsystems/WorldSubsystem.h"
 #include "RammsGuidanceZones.generated.h"
 
@@ -237,16 +238,37 @@ public:
 	// -- Effects: chair targets and areas drawn as a game's objective zone ----------------------------
 
 	/**
-	 * Draw chair targets and areas as a game draws an objective zone: a glowing floor with a solid
-	 * outline (dashed and faint where the chair, an object or the map is in front of it), bright
-	 * corners and a soft halo, a light wall round the edge fading upward with a beam up each corner,
-	 * rings rising up the wall, and for a chair
-	 * target chevrons running off its front the way it should face. Once reached ("ok", or the chair
-	 * within tolerance) the rings and chevrons stop and the zone holds still. Off: the flat fill and
-	 * arrowhead. Boxes are drawn as before either way.
+	 * Take the style from the operator's Zone style setting (URammsUserSettings::ZoneStyle), read as
+	 * it draws, so a change in the settings panel shows at once. Off: Style.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Zones|Effects")
-	bool bEffects = true;
+	bool bFollowStyleSetting = true;
+
+	/**
+	 * How chair targets and areas are drawn when bFollowStyleSetting is off (box zones are drawn the
+	 * same in all three):
+	 *  - Classic: a flat fill that pulses, an outline and an arrowhead (Lines).
+	 *  - Clean: a soft glow on the floor brightening to a solid outline with bright corners, dashed and
+	 *    faint where the chair, an object or the map is in front of it; a low wall (CleanWallHeight);
+	 *    a chair target's chevrons, still. Nothing moves.
+	 *  - Vivid: as a game draws an objective zone. Clean's floor and outline with a soft halo, a light
+	 *    wall fading upward with a beam up each corner, and until reached a breathing pulse, rings
+	 *    rising up the wall and a chair target's chevrons lit in a wave the way to face.
+	 * Once reached ("ok", or the chair within tolerance) a zone holds still.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Zones|Effects", meta = (EditCondition = "!bFollowStyleSetting"))
+	ERammsEffectStyle Style = ERammsEffectStyle::Clean;
+
+	/** The style zones are drawn in now: the setting's, or Style. */
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Zones")
+	ERammsEffectStyle GetEffectStyle() const
+	{
+		return bFollowStyleSetting ? URammsUserSettings::Get()->ZoneStyle : Style;
+	}
+
+	/** Clean's wall round chair targets and areas, cm: low, so the zone reads as a place on the floor. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Zones|Effects", meta = (ClampMin = "0.0"))
+	float CleanWallHeight = 15.0f;
 
 	/** Translucent, unlit, vertex colour (RGB glow, A opacity): M_ZoneGlow. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Zones|Effects")
@@ -332,7 +354,7 @@ private:
 	void DrawZone(const FRammsGuidanceZone& Zone, const FTransform& ZoneWorld, double Time, struct FRammsGlowMesh& Mesh,
 		struct FRammsGlowMesh& Hidden);
 	/**
-	 * A floor zone's effects (bEffects): floor glow, outline, corners, wall, rings, and chevrons for a
+	 * A floor zone's effects (Clean or Vivid): floor glow, outline, corners, wall, rings, and chevrons for a
 	 * chair target; and into Hidden, the outline again, dashed, for where it is behind something.
 	 */
 	void BuildEffects(struct FRammsGlowMesh& Mesh, struct FRammsGlowMesh& Hidden, const FTransform& Centre,

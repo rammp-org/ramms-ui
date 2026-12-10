@@ -293,7 +293,7 @@ ARammsDetectionWorldMarker::ARammsDetectionWorldMarker()
 	Lines->SetCastShadow(false);
 	Lines->bCalculateAccurateBounds = true;
 
-	// The effects (bEffects): built in world space each tick, so kept at the world's origin.
+	// The effects (Clean and Vivid): built in world space each tick, so kept at the world's origin.
 	Effects = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("Effects"));
 	Effects->SetupAttachment(Bounds);
 	Effects->SetUsingAbsoluteLocation(true);
@@ -459,7 +459,7 @@ void ARammsDetectionWorldMarker::Tick(float DeltaSeconds)
 	{
 		Lines->Flush();
 	}
-	const bool bUseEffects = bDrawMarker && bEffects && EffectMaterial && Effects && Bounds;
+	const bool bUseEffects = bDrawMarker && GetEffectStyle() != ERammsEffectStyle::Classic && EffectMaterial && Effects && Bounds;
 	if (Effects && !bUseEffects && Effects->GetNumSections() > 0)
 	{
 		Effects->ClearAllMeshSections();
@@ -524,6 +524,8 @@ void ARammsDetectionWorldMarker::BuildEffects(float Brightness, float Staleness)
 	}
 	const double Now = World->GetRealTimeSeconds();
 	const bool	 bSelected = Detection.bSelected;
+	// Clean: the same shapes, still. No glow, pulse, lock-on, sweep, ping or beam.
+	const bool	 bVivid = GetEffectStyle() == ERammsEffectStyle::Vivid;
 	if (!bSelected)
 	{
 		SelectedTime = -1.0;
@@ -566,8 +568,8 @@ void ARammsDetectionWorldMarker::BuildEffects(float Brightness, float Staleness)
 	{
 		A *= OthersWhileSelected;
 	}
-	const float GlowScale = 1.0f - FMath::Clamp(Staleness, 0.0f, 1.0f);
-	const float Pulse = bSelected ? 0.85f + 0.15f * FRammsGlowMesh::Wave(Now, 1.1) : 1.0f;
+	const float GlowScale = bVivid ? 1.0f - FMath::Clamp(Staleness, 0.0f, 1.0f) : 0.0f;
+	const float Pulse = (bVivid && bSelected) ? 0.85f + 0.15f * FRammsGlowMesh::Wave(Now, 1.1) : 1.0f;
 
 	// Glows in the colour itself; on a light background the solid parts in a darker shade of it, more
 	// opaque and wider, or they wash out against the sky.
@@ -645,8 +647,11 @@ void ARammsDetectionWorldMarker::BuildEffects(float Brightness, float Staleness)
 		const double Core = FMath::Max(1.2, static_cast<double>(LineWidth) * 0.8);
 		Band(0.5, Gap - Core * 0.5, 0.04f * A, 0.3f * A);
 		Band(Gap - Core * 0.5, Gap + Core * 0.5, 0.9f * A * Pulse, 0.9f * A * Pulse);
-		Band(Gap + Core * 0.5, Gap + Core * 0.5 + 12.0, 0.4f * A * GlowScale / Boost, 0.0f);
-		if (bSelected)
+		if (GlowScale > 0.0f)
+		{
+			Band(Gap + Core * 0.5, Gap + Core * 0.5 + 12.0, 0.4f * A * GlowScale / Boost, 0.0f);
+		}
+		if (bVivid && bSelected)
 		{
 			// A ring pinging out from the base.
 			const float	 Phase = FRammsGlowMesh::Cycle(Now - SelectedTime, 1.4);
@@ -658,17 +663,19 @@ void ARammsDetectionWorldMarker::BuildEffects(float Brightness, float Staleness)
 	}
 
 	// The faint edges between the brackets.
-	const float EdgeA = EdgeOpacity * A;
+	// Clean: firmer and a little wider, so the box reads as a box without the glow.
+	const float EdgeA = (bVivid ? EdgeOpacity : FMath::Max(EdgeOpacity, CleanEdgeOpacity)) * A;
+	const float EdgeWidth = LineWidth * (bVivid ? 0.5f : 0.75f);
 	for (int32 I = 0; I < 4; ++I)
 	{
 		const int32 J = (I + 1) % 4;
-		Mesh.Ribbon(Bottom[I], Bottom[J], LineWidth * 0.5f, Tint(EdgeA), Tint(EdgeA), Eye);
-		Mesh.Ribbon(Top[I], Top[J], LineWidth * 0.5f, Tint(EdgeA), Tint(EdgeA), Eye);
-		Mesh.Ribbon(Bottom[I], Top[I], LineWidth * 0.5f, Tint(EdgeA), Tint(EdgeA), Eye);
+		Mesh.Ribbon(Bottom[I], Bottom[J], EdgeWidth, Tint(EdgeA), Tint(EdgeA), Eye);
+		Mesh.Ribbon(Top[I], Top[J], EdgeWidth, Tint(EdgeA), Tint(EdgeA), Eye);
+		Mesh.Ribbon(Bottom[I], Top[I], EdgeWidth, Tint(EdgeA), Tint(EdgeA), Eye);
 	}
 
 	// The corner brackets: closing in from outside while it locks on.
-	const double  Push = (1.0 - Lock) * (12.0 + 0.25 * E.GetMax());
+	const double  Push = bVivid ? (1.0 - Lock) * (12.0 + 0.25 * E.GetMax()) : 0.0;
 	const FVector Spread = E + FVector(Push);
 	const auto	  Arm = [&](double Half) {
 		 return FMath::Min(FMath::Clamp(2.0 * Half * BracketFraction, static_cast<double>(BracketMinLength), static_cast<double>(BracketMaxLength)), Half);
@@ -691,12 +698,15 @@ void ARammsDetectionWorldMarker::BuildEffects(float Brightness, float Staleness)
 			}
 		}
 	}
-	for (const TPair<FVector, FVector>& B : Brackets)
+	if (HaloA > 0.0f)
 	{
-		Mesh.Glow(B.Key, B.Value, GlowWidth, Halo(HaloA), Halo(HaloA * 0.5f), Eye);
+		for (const TPair<FVector, FVector>& B : Brackets)
+		{
+			Mesh.Glow(B.Key, B.Value, GlowWidth, Halo(HaloA), Halo(HaloA * 0.5f), Eye);
+		}
 	}
 
-	if (bSelected)
+	if (bVivid && bSelected)
 	{
 		// A light sweeping up through the box.
 		const float	 Phase = FRammsGlowMesh::Cycle(Now, FMath::Max(SweepPeriod, 0.1f));

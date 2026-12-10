@@ -211,6 +211,14 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
 	void SetCameraOverlayFit(ERammsCameraOverlayFit Fit);
 
+	/** How the 3D boxes are drawn: Classic, Clean or Vivid. */
+	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
+	void SetDetectionBoxStyle(ERammsEffectStyle Style);
+
+	/** How the guidance zones are drawn: Classic, Clean or Vivid. */
+	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
+	void SetZoneStyle(ERammsEffectStyle Style);
+
 	/** Every setting back to its default, saved and applied. */
 	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
 	void ResetToDefaults();

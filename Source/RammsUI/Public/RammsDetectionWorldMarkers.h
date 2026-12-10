@@ -88,6 +88,7 @@
 #include "Components/ActorComponent.h"
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "RammsUserSettings.h"
 #include "RammsWorldTappable.h"
 #include "RammsDetectionWorldMarkers.generated.h"
 
@@ -355,17 +356,34 @@ public:
 	// -- Effects: drawn as a game draws a point of interest ----------------------------------------
 
 	/**
-	 * Draw the box as a game draws a point of interest, instead of the flat fill and wire box:
-	 * glowing corner brackets joined by faint edges, sides that fade upward, and a glowing ring
-	 * round the object's base. A new marker locks on (its brackets close in from outside while it
-	 * fades in). The selected one locks on again when selected, then has a light sweeping up
-	 * through it, a ring pinging out from its base and a beam up from its top; while something is
-	 * selected the others recede a little more. A stale one fades towards StaleBrightness and
-	 * loses its glow. Drawn on Effects with EffectMaterial (M_ZoneGlow): no debug drawing, so
-	 * Shipping builds draw it too. Off: the fill and wire box.
+	 * Take the style from the operator's Box style setting (URammsUserSettings::DetectionBoxStyle),
+	 * read as it draws, so a change in the settings panel shows at once. Off: Style.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Detection|Effects")
-	bool bEffects = true;
+	bool bFollowStyleSetting = true;
+
+	/**
+	 * How the box is drawn when bFollowStyleSetting is off:
+	 *  - Classic: the translucent fill and wire box (Lines).
+	 *  - Clean: corner brackets joined by edges, sides that fade upward and a thin ring round the
+	 *    object's base; a new box fades in. No glow, pulse, lock-on, sweep or beam: the selected box
+	 *    is told apart by its colour and brighter sides.
+	 *  - Vivid: as a game draws a point of interest. Glowing brackets, a glowing base ring, a new box
+	 *    locking on (its brackets close in from outside while it fades in); the selected one locks on
+	 *    again, pulses, and has a light sweeping up through it, a ring pinging out from its base and a
+	 *    beam up from its top, while the others recede a little more. A stale one loses its glow.
+	 * Clean and Vivid are drawn on Effects with EffectMaterial (M_ZoneGlow): no debug drawing, so
+	 * Shipping builds draw them too.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Detection|Effects", meta = (EditCondition = "!bFollowStyleSetting"))
+	ERammsEffectStyle Style = ERammsEffectStyle::Clean;
+
+	/** The style this box is drawn in now: the setting's, or Style. */
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Detection")
+	ERammsEffectStyle GetEffectStyle() const
+	{
+		return bFollowStyleSetting ? URammsUserSettings::Get()->DetectionBoxStyle : Style;
+	}
 
 	/** Translucent, unlit, vertex colour (RGB glow, A opacity), with an Intensity parameter: M_ZoneGlow. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Detection|Effects")
@@ -398,9 +416,13 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Detection|Effects", meta = (ClampMin = "0.0"))
 	float GlowWidthPerDistance = 0.016f;
 
-	/** The faint edges between the brackets, and the sides at the bottom (they fade to a third at the top). */
+	/** The faint edges between the brackets (Clean draws them at least CleanEdgeOpacity, so the box still reads
+	 *  as a box without the glow), and the sides at the bottom (they fade to a third at the top). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Detection|Effects", meta = (ClampMin = "0.0", ClampMax = "1.0"))
 	float EdgeOpacity = 0.4f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Detection|Effects", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float CleanEdgeOpacity = 0.75f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RAMMS|Detection|Effects", meta = (ClampMin = "0.0", ClampMax = "1.0"))
 	float SideOpacity = 0.14f;
@@ -518,7 +540,7 @@ protected:
 	/** Colour before any dimming: selected, or by where the position came from. */
 	FColor GetBaseColour() const;
 
-	/** Build this tick's effects into Effects (bEffects). */
+	/** Build this tick's effects into Effects (Clean or Vivid). */
 	void BuildEffects(float Brightness, float Staleness);
 
 private:
