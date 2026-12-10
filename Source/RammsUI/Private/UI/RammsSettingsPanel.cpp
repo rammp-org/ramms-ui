@@ -1,6 +1,8 @@
 // RammsSettingsPanel.cpp
 
 #include "UI/RammsSettingsPanel.h"
+#include "RammsMapMesh.h"
+#include "EngineUtils.h"
 
 #include "Blueprint/WidgetLayoutLibrary.h"
 #include "Blueprint/WidgetTree.h"
@@ -143,6 +145,32 @@ namespace RammsSettingsPanelPrivate
 			? FText::Format(LOCTEXT("TurnMinutes", "{0} min a turn"), FText::AsNumber(FMath::RoundToInt(Seconds / 60.0f)))
 			: FText::Format(LOCTEXT("TurnSeconds", "{0} s a turn"), FText::AsNumber(FMath::RoundToInt(Seconds)));
 		return FText::Format(LOCTEXT("TurntableSpeed", "{0}°/s  ·  {1}"), FText::AsNumber(DegreesPerSecond, &Options), Turn);
+	}
+
+	/** A share as a percentage: "30%". */
+	static FText PercentText(float Amount)
+	{
+		return FText::Format(LOCTEXT("PercentAmount", "{0}%"), FText::AsNumber(FMath::RoundToInt(Amount * 100.0f)));
+	}
+
+	/** The Flat map's colour: "Grey", or the hue's name and angle: "Blue · 210°". */
+	static FText FlatHueText(float Hue)
+	{
+		if (Hue < 0.0f)
+		{
+			return LOCTEXT("FlatGrey", "Grey");
+		}
+		const int32 H = FMath::RoundToInt(Hue) % 360;
+		const FText Name = H < 15 ? LOCTEXT("HueRed", "Red")
+			: H < 45				? LOCTEXT("HueOrange", "Orange")
+			: H < 70				? LOCTEXT("HueYellow", "Yellow")
+			: H < 150				? LOCTEXT("HueGreen", "Green")
+			: H < 195				? LOCTEXT("HueTeal", "Teal")
+			: H < 255				? LOCTEXT("HueBlue", "Blue")
+			: H < 285				? LOCTEXT("HuePurple", "Purple")
+			: H < 340				? LOCTEXT("HuePink", "Pink")
+									: LOCTEXT("HueRed2", "Red");
+		return FText::Format(LOCTEXT("FlatHue", "{0} · {1}°"), Name, FText::AsNumber(H));
 	}
 
 	static FText HoldText(float Seconds)
@@ -637,6 +665,72 @@ void URammsSettingsPanel::BuildContent(UVerticalBox* Sections)
 		MapRows.Append(AddRow(Section, LOCTEXT("MapTwoSidedTitle", "Map: both sides"),
 			LOCTEXT("MapTwoSidedDesc", "Draws the map's surfaces from behind too. Off shows each only from the side the camera saw it, so walls and ceilings don't block the view from outside."),
 			MapTwoSidedControl, false));
+
+		MapStyleControl = WidgetTree->ConstructWidget<URammsSettingsSegmented>(URammsSettingsSegmented::StaticClass());
+		// In ERammsMapStyle's order.
+		MapStyleControl->SetOptions({ LOCTEXT("MapStyleColour", "Colour"), LOCTEXT("MapStyleMuted", "Muted"), LOCTEXT("MapStyleFlat", "Flat"),
+			LOCTEXT("MapStyleScan", "Scan") });
+		MapStyleControl->OnSelectionChanged.AddWeakLambda(this, [this](int32 Index) {
+			if (URammsSettingsSubsystem* Settings = URammsSettingsSubsystem::Get(this))
+			{
+				Settings->SetMapStyle(static_cast<ERammsMapStyle>(Index));
+			}
+			UpdateMapRows();
+		});
+		MapRows.Append(AddRow(Section, LOCTEXT("MapStyleTitle", "Map style"),
+			LOCTEXT("MapStyleDesc", "Colour: as the camera saw it. Muted: with most of the colour taken out, so boxes and zones stand out. Flat: one even colour, shaded. Scan: like a scan in a game, its triangles drawn as glowing lines."),
+			MapStyleControl, true));
+
+		MapColourControl = WidgetTree->ConstructWidget<URammsSettingsSlider>(URammsSettingsSlider::StaticClass());
+		MapColourControl->Setup(URammsUserSettings::GetMapColourSteps(), [](float Amount) { return RammsSettingsPanelPrivate::PercentText(Amount); });
+		MapColourControl->OnCommitted.AddWeakLambda(this, [this](float Amount) {
+			if (URammsSettingsSubsystem* Settings = URammsSettingsSubsystem::Get(this))
+			{
+				Settings->SetMapColourAmount(Amount);
+			}
+		});
+		MapColourRows.Append(AddRow(Section, LOCTEXT("MapColourTitle", "Muted colour"),
+			LOCTEXT("MapColourDesc", "How much of the camera's colour the Muted map keeps. Applies when you let go."), MapColourControl, true));
+
+		MapFlatColourControl = WidgetTree->ConstructWidget<URammsSettingsSlider>(URammsSettingsSlider::StaticClass());
+		MapFlatColourControl->Setup(URammsUserSettings::GetMapFlatHueSteps(), [](float Hue) { return RammsSettingsPanelPrivate::FlatHueText(Hue); });
+		MapFlatColourControl->OnCommitted.AddWeakLambda(this, [this](float Hue) {
+			if (URammsSettingsSubsystem* Settings = URammsSettingsSubsystem::Get(this))
+			{
+				Settings->SetMapFlatHue(Hue);
+			}
+		});
+		// A dot beside the value in the colour the map takes, as it is dragged: the world's map's own
+		// colour for that hue on the background in use (a project's map may have colours of its own), or
+		// the class's defaults before a map is spawned.
+		// "Orange · 30°" is the longest: the track keeps its length as the name changes under the finger.
+		MapFlatColourControl->SetValueMinWidth(230.0f);
+		MapFlatColourControl->SetSwatch([WeakThis = TWeakObjectPtr<URammsSettingsPanel>(this)](float Hue) {
+			const ARammsMapMesh* Map = GetDefault<ARammsMapMesh>();
+			if (const UWorld* World = WeakThis.IsValid() ? WeakThis->GetWorld() : nullptr)
+			{
+				for (TActorIterator<ARammsMapMesh> It(World); It; ++It)
+				{
+					Map = *It;
+					break;
+				}
+			}
+			return Map->GetFlatColour(Hue, URammsUserSettings::Get()->bDarkBackground);
+		});
+		MapFlatColourRows.Append(AddRow(Section, LOCTEXT("MapFlatColourTitle", "Flat colour"),
+			LOCTEXT("MapFlatColourDesc", "The Flat map's colour: grey, or a soft tint of any hue. Applies when you let go."), MapFlatColourControl, true));
+
+		MapFlatOpacityControl = WidgetTree->ConstructWidget<URammsSettingsSlider>(URammsSettingsSlider::StaticClass());
+		MapFlatOpacityControl->Setup(URammsUserSettings::GetMapFlatOpacitySteps(), [](float Opacity) { return RammsSettingsPanelPrivate::PercentText(Opacity); });
+		MapFlatOpacityControl->OnCommitted.AddWeakLambda(this, [this](float Opacity) {
+			if (URammsSettingsSubsystem* Settings = URammsSettingsSubsystem::Get(this))
+			{
+				Settings->SetMapFlatOpacity(Opacity);
+			}
+		});
+		MapFlatColourRows.Append(AddRow(Section, LOCTEXT("MapFlatOpacityTitle", "Flat opacity"),
+			LOCTEXT("MapFlatOpacityDesc", "How solid the Flat map is. Lower lets you see the boxes, zones and the rest of the map through its walls. Applies when you let go."),
+			MapFlatOpacityControl, true));
 
 		// The turntable: the view turning by itself, for demos and recordings. Its speed only while on.
 		TurntableControl = WidgetTree->ConstructWidget<URammsSettingsSwitch>(URammsSettingsSwitch::StaticClass());
@@ -1209,6 +1303,22 @@ void URammsSettingsPanel::SyncFromSettings(bool bInstant)
 	{
 		MapTwoSidedControl->SetIsOn(Settings->bMapTwoSided, bInstant);
 	}
+	if (MapStyleControl)
+	{
+		MapStyleControl->SetSelectedIndex(static_cast<int32>(Settings->MapStyle));
+	}
+	if (MapColourControl)
+	{
+		MapColourControl->SetValue(Settings->MapColourAmount);
+	}
+	if (MapFlatColourControl)
+	{
+		MapFlatColourControl->SetValue(Settings->MapFlatHue);
+	}
+	if (MapFlatOpacityControl)
+	{
+		MapFlatOpacityControl->SetValue(Settings->MapFlatOpacity);
+	}
 	UpdateMapRows();
 	if (TurntableControl)
 	{
@@ -1301,7 +1411,8 @@ void URammsSettingsPanel::UpdateTurntableRows()
 
 void URammsSettingsPanel::UpdateMapRows()
 {
-	const bool bOn = URammsUserSettings::Get()->bShowMap;
+	const URammsUserSettings* Settings = URammsUserSettings::Get();
+	const bool				  bOn = Settings->bShowMap;
 	for (UWidget* Row : MapRows)
 	{
 		if (Row)
@@ -1309,6 +1420,32 @@ void URammsSettingsPanel::UpdateMapRows()
 			Row->SetVisibility(bOn ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
 		}
 	}
+	const bool bColour = bOn && Settings->MapStyle == ERammsMapStyle::Muted;
+	for (UWidget* Row : MapColourRows)
+	{
+		if (Row)
+		{
+			Row->SetVisibility(bColour ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+		}
+	}
+	const bool bFlat = bOn && Settings->MapStyle == ERammsMapStyle::Flat;
+	for (UWidget* Row : MapFlatColourRows)
+	{
+		if (Row)
+		{
+			Row->SetVisibility(bFlat ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+		}
+	}
+}
+
+bool URammsSettingsPanel::IsMapFlatColourRowShown() const
+{
+	return MapFlatColourRows.Num() > 0 && MapFlatColourRows.Last() && MapFlatColourRows.Last()->GetVisibility() != ESlateVisibility::Collapsed;
+}
+
+bool URammsSettingsPanel::IsMapColourRowShown() const
+{
+	return MapColourRows.Num() > 0 && MapColourRows.Last() && MapColourRows.Last()->GetVisibility() != ESlateVisibility::Collapsed;
 }
 
 bool URammsSettingsPanel::AreMapRowsShown() const

@@ -162,6 +162,15 @@ public:
 	/** Show the step nearest Value, without firing OnCommitted. */
 	void SetValue(float Value);
 
+	/**
+	 * Put a round swatch beside the value, coloured by Colour for the value shown: it follows the
+	 * thumb while dragging, so a colour can be seen before it is chosen.
+	 */
+	void SetSwatch(TFunction<FLinearColor(float)> InColour);
+
+	/** The value's width at least this: wide enough for the longest, the track keeps its length as it changes. */
+	void SetValueMinWidth(float Width);
+
 	float GetValue() const;
 
 	FOnRammsSettingsValueCommitted OnCommitted;
@@ -198,6 +207,15 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> ValueText;
+
+	UPROPERTY(Transient)
+	TObjectPtr<class USizeBox> ValueBox;
+
+	/** SetSwatch's dot, and what colours it. */
+	UPROPERTY(Transient)
+	TObjectPtr<class UBorder> Swatch;
+
+	TFunction<FLinearColor(float)> SwatchColour;
 
 	TArray<float>			Values;
 	TFunction<FText(float)> Format;

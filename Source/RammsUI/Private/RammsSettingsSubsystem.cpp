@@ -487,10 +487,39 @@ void URammsSettingsSubsystem::SetMapTwoSided(bool bTwoSided)
 	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, bMapTwoSided));
 }
 
+void URammsSettingsSubsystem::SetMapStyle(ERammsMapStyle Style)
+{
+	URammsUserSettings::Get()->MapStyle = Style;
+	ApplyMap();
+	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, MapStyle));
+}
+
+void URammsSettingsSubsystem::SetMapColourAmount(float Amount)
+{
+	URammsUserSettings::Get()->MapColourAmount = FMath::Clamp(Amount, 0.0f, 1.0f);
+	ApplyMap();
+	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, MapColourAmount));
+}
+
+void URammsSettingsSubsystem::SetMapFlatHue(float Hue)
+{
+	URammsUserSettings::Get()->MapFlatHue = Hue < 0.0f ? -1.0f : FMath::Fmod(Hue, 360.0f);
+	ApplyMap();
+	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, MapFlatHue));
+}
+
+void URammsSettingsSubsystem::SetMapFlatOpacity(float Opacity)
+{
+	URammsUserSettings::Get()->MapFlatOpacity = FMath::Clamp(Opacity, 0.1f, 1.0f);
+	ApplyMap();
+	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, MapFlatOpacity));
+}
+
 void URammsSettingsSubsystem::SetDarkBackground(bool bDark)
 {
 	URammsUserSettings::Get()->bDarkBackground = bDark;
 	ApplyBackground();
+	ApplyMap(); // the map's styles are tuned to the background
 	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, bDarkBackground));
 }
 
@@ -1278,6 +1307,7 @@ void URammsSettingsSubsystem::ApplyTo(ARammsMapMesh* Map) const
 	const URammsUserSettings* Settings = URammsUserSettings::Get();
 	Map->SetShowMap(Settings->bShowMap);
 	Map->SetTwoSided(Settings->bMapTwoSided);
+	Map->SetMapStyle(Settings->MapStyle, Settings->MapColourAmount, Settings->MapFlatHue, Settings->MapFlatOpacity, Settings->bDarkBackground);
 }
 
 void URammsSettingsSubsystem::ApplyMap()
@@ -1373,4 +1403,8 @@ void URammsSettingsSubsystem::MirrorToPropertyStore()
 	UI->SetPropertyAsByte(TEXT("Settings.CameraOverlayFit"), static_cast<uint8>(Settings->CameraOverlayFit));
 	UI->SetPropertyAsByte(TEXT("Settings.DetectionBoxStyle"), static_cast<uint8>(Settings->DetectionBoxStyle));
 	UI->SetPropertyAsByte(TEXT("Settings.ZoneStyle"), static_cast<uint8>(Settings->ZoneStyle));
+	UI->SetPropertyAsByte(TEXT("Settings.MapStyle"), static_cast<uint8>(Settings->MapStyle));
+	UI->SetPropertyAsFloat(TEXT("Settings.MapColourAmount"), Settings->MapColourAmount);
+	UI->SetPropertyAsFloat(TEXT("Settings.MapFlatHue"), Settings->MapFlatHue);
+	UI->SetPropertyAsFloat(TEXT("Settings.MapFlatOpacity"), Settings->MapFlatOpacity);
 }

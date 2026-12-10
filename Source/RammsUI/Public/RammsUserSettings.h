@@ -62,6 +62,22 @@ enum class ERammsEffectStyle : uint8
 	Vivid UMETA(DisplayName = "Vivid"),
 };
 
+/** How the robot's 3D map (ARammsMapMesh) is coloured. */
+UENUM(BlueprintType)
+enum class ERammsMapStyle : uint8
+{
+	/** The colours the mapper gave it, as they are. */
+	Colour UMETA(DisplayName = "Colour"),
+	/** The mapper's colours with most of their colour taken out (URammsUserSettings::MapColourAmount),
+	 *  lightly shaded by the surfaces' facing, so the boxes and zones over it stand out. */
+	Muted UMETA(DisplayName = "Muted"),
+	/** One even colour, shaded by the surfaces' facing: the room's shape without the camera's colours. */
+	Flat UMETA(DisplayName = "Flat"),
+	/** Like a scan in a game: a dark, shaded surface with its triangles drawn as glowing lines (fading
+	 *  with distance), height contours, and a ring sweeping out from the chair now and then. */
+	Scan UMETA(DisplayName = "Scan"),
+};
+
 UCLASS(Config = GameUserSettings, BlueprintType)
 class RAMMSUI_API URammsUserSettings : public UObject
 {
@@ -207,6 +223,22 @@ public:
 	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Display")
 	ERammsEffectStyle ZoneStyle = ERammsEffectStyle::Clean;
 
+	/** How the robot's 3D map is coloured (ARammsMapMesh): Colour, Muted, Flat or Scan. */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|3D View")
+	ERammsMapStyle MapStyle = ERammsMapStyle::Colour;
+
+	/** How much of the map's colour Muted keeps, 0 (grey) to 1 (all of it). */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|3D View", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float MapColourAmount = 0.3f;
+
+	/** The Flat map's colour: a hue in degrees (0 red, 120 green, 240 blue), or negative for grey. */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|3D View", meta = (ClampMin = "-1.0", ClampMax = "360.0"))
+	float MapFlatHue = -1.0f;
+
+	/** How opaque the Flat map is: 1 solid; less shows what is behind its surfaces through them. */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|3D View", meta = (ClampMin = "0.1", ClampMax = "1.0"))
+	float MapFlatOpacity = 1.0f;
+
 	// ── Selection ───────────────────────────────────────
 
 	/**
@@ -348,6 +380,12 @@ public:
 
 	/** The hold times the panel's slider steps through, in seconds; the last step means "always". */
 	static const TArray<float>& GetHoldSteps();
+	/** The steps of the Muted map's colour slider: how much colour it keeps, 0 to 1. */
+	static const TArray<float>& GetMapColourSteps();
+	/** The steps of the Flat map's colour slider: grey (-1), then hues every 15 degrees. */
+	static const TArray<float>& GetMapFlatHueSteps();
+	/** The steps of the Flat map's opacity slider: 10% to 100%. */
+	static const TArray<float>& GetMapFlatOpacitySteps();
 
 	/** The steps of the panel's 3D depth sliders, in cm. */
 	static const TArray<float>& GetPGMStretchSteps();

@@ -71,6 +71,10 @@ void URammsUserSettings::ResetToDefaults()
 	bDarkBackground = false;
 	DetectionBoxStyle = ERammsEffectStyle::Clean;
 	ZoneStyle = ERammsEffectStyle::Clean;
+	MapStyle = ERammsMapStyle::Colour;
+	MapColourAmount = 0.3f;
+	MapFlatHue = -1.0f;
+	MapFlatOpacity = 1.0f;
 	OrbitPointAheadCM = 0.0f;
 	bTurntable = false;
 	TurntableDegreesPerSecond = 0.75f;
@@ -86,6 +90,31 @@ void URammsUserSettings::ResetToDefaults()
 	bTapOffToDeselect = true;
 	bRobotControlsCameraOverlay = false;
 	CameraOverlayFit = ERammsCameraOverlayFit::Fill;
+}
+
+const TArray<float>& URammsUserSettings::GetMapColourSteps()
+{
+	static const TArray<float> Steps = { 0.0f, 0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f, 0.9f, 1.0f };
+	return Steps;
+}
+
+const TArray<float>& URammsUserSettings::GetMapFlatOpacitySteps()
+{
+	static const TArray<float> Steps = { 0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f, 0.9f, 1.0f };
+	return Steps;
+}
+
+const TArray<float>& URammsUserSettings::GetMapFlatHueSteps()
+{
+	static const TArray<float> Steps = [] {
+		TArray<float> Out = { -1.0f };
+		for (int32 Hue = 0; Hue < 360; Hue += 15)
+		{
+			Out.Add(static_cast<float>(Hue));
+		}
+		return Out;
+	}();
+	return Steps;
 }
 
 const TArray<float>& URammsUserSettings::GetHoldSteps()
