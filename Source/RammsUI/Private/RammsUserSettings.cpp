@@ -69,6 +69,8 @@ void URammsUserSettings::ResetToDefaults()
 	bShowDetectionLabels = true;
 	InterfaceScale = 1.0f;
 	bDarkBackground = false;
+	DetectionBoxStyle = ERammsEffectStyle::Clean;
+	ZoneStyle = ERammsEffectStyle::Clean;
 	OrbitPointAheadCM = 0.0f;
 	bTurntable = false;
 	TurntableDegreesPerSecond = 0.75f;

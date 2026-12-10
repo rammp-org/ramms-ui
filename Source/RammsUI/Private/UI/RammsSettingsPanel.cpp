@@ -501,6 +501,35 @@ void URammsSettingsPanel::BuildContent(UVerticalBox* Sections)
 		});
 		AddRow(Section, LOCTEXT("LabelsTitle", "Box labels"),
 			LOCTEXT("LabelsDesc", "Show each object's name above its box."), LabelsControl, false);
+
+		BoxStyleControl = WidgetTree->ConstructWidget<URammsSettingsSegmented>(URammsSettingsSegmented::StaticClass());
+		// In ERammsEffectStyle's order.
+		BoxStyleControl->SetOptions({ LOCTEXT("StyleClassic", "Classic"), LOCTEXT("StyleClean", "Clean"), LOCTEXT("StyleVivid", "Vivid") });
+		BoxStyleControl->OnSelectionChanged.AddWeakLambda(this, [this](int32 Index) {
+			if (URammsSettingsSubsystem* Settings = URammsSettingsSubsystem::Get(this))
+			{
+				Settings->SetDetectionBoxStyle(static_cast<ERammsEffectStyle>(Index));
+			}
+		});
+		AddRow(Section, LOCTEXT("BoxStyleTitle", "Box style"),
+			LOCTEXT("BoxStyleDesc", "Classic: a filled box with a thin outline. Clean: corner brackets and a ring at the base, without animation. Vivid: glowing brackets, and the selected box locks on, with a sweep and a beam."),
+			BoxStyleControl, true);
+	}
+
+	// ── Guidance zones
+	{
+		UVerticalBox* Section = AddSection(Sections, LOCTEXT("ZonesSection", "Guidance zones"));
+		ZoneStyleControl = WidgetTree->ConstructWidget<URammsSettingsSegmented>(URammsSettingsSegmented::StaticClass());
+		ZoneStyleControl->SetOptions({ LOCTEXT("ZoneStyleClassic", "Classic"), LOCTEXT("ZoneStyleClean", "Clean"), LOCTEXT("ZoneStyleVivid", "Vivid") });
+		ZoneStyleControl->OnSelectionChanged.AddWeakLambda(this, [this](int32 Index) {
+			if (URammsSettingsSubsystem* Settings = URammsSettingsSubsystem::Get(this))
+			{
+				Settings->SetZoneStyle(static_cast<ERammsEffectStyle>(Index));
+			}
+		});
+		AddRow(Section, LOCTEXT("ZoneStyleTitle", "Zone style"),
+			LOCTEXT("ZoneStyleDesc", "Classic: a flat outline that pulses. Clean: a soft glow on the floor, dashed where something hides the outline. Vivid: adds a wall of light, beams, and rings and arrows that move until you get there."),
+			ZoneStyleControl, true);
 	}
 
 	// ── Selection
@@ -1221,6 +1250,14 @@ void URammsSettingsPanel::SyncFromSettings(bool bInstant)
 	if (OverlayFitControl)
 	{
 		OverlayFitControl->SetSelectedIndex(static_cast<int32>(Settings->CameraOverlayFit));
+	}
+	if (BoxStyleControl)
+	{
+		BoxStyleControl->SetSelectedIndex(static_cast<int32>(Settings->DetectionBoxStyle));
+	}
+	if (ZoneStyleControl)
+	{
+		ZoneStyleControl->SetSelectedIndex(static_cast<int32>(Settings->ZoneStyle));
 	}
 	if (RobotOverlayControl)
 	{

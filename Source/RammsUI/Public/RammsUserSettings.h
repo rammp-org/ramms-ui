@@ -42,6 +42,26 @@ enum class ERammsCameraOverlayFit : uint8
 	Fit UMETA(DisplayName = "Fit"),
 };
 
+/**
+ * How the 3D boxes and the guidance zones are drawn: the operator's choice, one for each
+ * (URammsUserSettings::DetectionBoxStyle, ZoneStyle), so a style can be tuned or added for one
+ * without the other.
+ */
+UENUM(BlueprintType)
+enum class ERammsEffectStyle : uint8
+{
+	/** As before the effects: a translucent fill with a thin wire outline (zones: a flat fill that
+	 *  pulses, its outline and an arrowhead). Drawn with a line batch. */
+	Classic UMETA(DisplayName = "Classic"),
+	/** Between the two: the effects' brackets, outlines, floor glow and the dashed outline where
+	 *  something hides a zone, without the halos, beams, rings, sweeps or pulsing. Calm and easy to
+	 *  read. */
+	Clean UMETA(DisplayName = "Clean"),
+	/** Everything: glowing brackets and halos, lock-on, a sweep, pinging ring and beam on the selected
+	 *  box; zones with a light wall, corner beams, rising rings and running chevrons. */
+	Vivid UMETA(DisplayName = "Vivid"),
+};
+
 UCLASS(Config = GameUserSettings, BlueprintType)
 class RAMMSUI_API URammsUserSettings : public UObject
 {
@@ -176,6 +196,16 @@ public:
 	 */
 	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Display")
 	bool bDarkBackground = false;
+
+	/**
+	 * How the 3D boxes (ARammsDetectionWorldMarker) and the guidance zones (ARammsGuidanceZones) are
+	 * drawn. Read by each as it draws, so a change shows at once.
+	 */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Display")
+	ERammsEffectStyle DetectionBoxStyle = ERammsEffectStyle::Clean;
+
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Display")
+	ERammsEffectStyle ZoneStyle = ERammsEffectStyle::Clean;
 
 	// ── Selection ───────────────────────────────────────
 

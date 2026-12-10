@@ -524,7 +524,7 @@ void ARammsGuidanceZones::DrawZone(const FRammsGuidanceZone& Zone, const FTransf
 		case ERammsZoneShape::Area:
 		{
 			const FVector2D Size = Zone.Size.X > 0.0 && Zone.Size.Y > 0.0 ? FVector2D(Zone.Size.X, Zone.Size.Y) : FVector2D(60.0, 60.0);
-			if (bEffects && EffectMaterial)
+			if (GetEffectStyle() != ERammsEffectStyle::Classic && EffectMaterial)
 			{
 				BuildEffects(Mesh, Hidden, ZoneWorld, Size, Base, State == ERammsZoneState::Ok, false, Time);
 			}
@@ -549,7 +549,7 @@ void ARammsGuidanceZones::DrawZone(const FRammsGuidanceZone& Zone, const FTransf
 			// The chair's footprint about its base_link at the target, and an arrow the way it faces.
 			const FVector2D Size = Zone.Size.X > 0.0 && Zone.Size.Y > 0.0 ? FVector2D(Zone.Size.X, Zone.Size.Y) : ChairFootprintSize;
 			const FTransform Footprint(FQuat::Identity, FVector(ChairFootprintOffset.X, ChairFootprintOffset.Y, 0.0));
-			if (bEffects && EffectMaterial)
+			if (GetEffectStyle() != ERammsEffectStyle::Classic && EffectMaterial)
 			{
 				BuildEffects(Mesh, Hidden, Footprint * ZoneWorld, Size, Base, State == ERammsZoneState::Ok, true, Time);
 				break;
@@ -585,10 +585,12 @@ void ARammsGuidanceZones::BuildEffects(FRammsGlowMesh& Mesh, FRammsGlowMesh& Hid
 	const FVector	   Right = Centre.GetRotation().GetRightVector();
 	const FVector	   Middle = Centre.GetLocation();
 	const FVector2D	   Half = Size * 0.5;
-	const float		   Height = bChair ? ChairWallHeight : AreaWallHeight;
+	// Clean: the same floor and outline, a low wall, nothing moving.
+	const bool		   bVivid = GetEffectStyle() == ERammsEffectStyle::Vivid;
+	const float		   Height = bVivid ? (bChair ? ChairWallHeight : AreaWallHeight) : FMath::Min(bChair ? ChairWallHeight : AreaWallHeight, CleanWallHeight);
 
 	// A slow breath while it is still to be reached; steady and a little brighter once it is.
-	const float Breath = bReached ? 1.15f : 0.8f + 0.2f * FRammsGlowMesh::Wave(Time, FMath::Max(PulseRate, 0.01f));
+	const float Breath = !bVivid ? 1.0f : bReached ? 1.15f : 0.8f + 0.2f * FRammsGlowMesh::Wave(Time, FMath::Max(PulseRate, 0.01f));
 
 	// The edge, going round: front left, front right, back right, back left.
 	const FVector Corners[4] = {
@@ -606,9 +608,9 @@ void ARammsGuidanceZones::BuildEffects(FRammsGlowMesh& Mesh, FRammsGlowMesh& Hid
 		Middle - Forward * (Half.X - Band) + Right * (Half.Y - Band),
 		Middle - Forward * (Half.X - Band) - Right * (Half.Y - Band),
 	};
-	const FLinearColor Centre_ = Tint(0.16f * Breath);
-	const FLinearColor EdgeIn = Tint(0.22f * Breath);
-	const FLinearColor EdgeOut = Tint(0.8f * Breath);
+	const FLinearColor Centre_ = Tint((bVivid ? 0.16f : 0.12f) * Breath);
+	const FLinearColor EdgeIn = Tint((bVivid ? 0.22f : 0.16f) * Breath);
+	const FLinearColor EdgeOut = Tint((bVivid ? 0.8f : 0.55f) * Breath);
 	Mesh.Quad(Inner[0], Inner[1], Inner[2], Inner[3], Centre_, Centre_, Centre_, Centre_);
 	for (int32 I = 0; I < 4; ++I)
 	{
@@ -626,7 +628,7 @@ void ARammsGuidanceZones::BuildEffects(FRammsGlowMesh& Mesh, FRammsGlowMesh& Hid
 	};
 	const FLinearColor HaloIn = Tint(0.35f * Breath);
 	const FLinearColor HaloOut = Tint(0.0f);
-	for (int32 I = 0; I < 4; ++I)
+	for (int32 I = 0; bVivid && I < 4; ++I)
 	{
 		const int32 J = (I + 1) % 4;
 		Mesh.Quad(Outer[I], Outer[J], Corners[J], Corners[I], HaloOut, HaloOut, HaloIn, HaloIn);
@@ -671,7 +673,7 @@ void ARammsGuidanceZones::BuildEffects(FRammsGlowMesh& Mesh, FRammsGlowMesh& Hid
 	}
 
 	// The wall: a curtain of light round the edge, fading upward, and a beam up each corner.
-	const FLinearColor Foot = Tint(WallOpacity * Breath);
+	const FLinearColor Foot = Tint(WallOpacity * (bVivid ? Breath : 0.5f));
 	const FLinearColor Top = Tint(0.0f);
 	for (int32 I = 0; I < 4; ++I)
 	{
@@ -680,7 +682,7 @@ void ARammsGuidanceZones::BuildEffects(FRammsGlowMesh& Mesh, FRammsGlowMesh& Hid
 	}
 	const float	  BeamHeight = Height * 1.35f;
 	const FLinearColor BeamFoot = Tint(0.9f * Breath);
-	for (int32 I = 0; I < 4; ++I)
+	for (int32 I = 0; bVivid && I < 4; ++I)
 	{
 		// Two crossed blades, so it reads as a beam from any side.
 		const FVector Corner = Corners[I];
@@ -698,7 +700,7 @@ void ARammsGuidanceZones::BuildEffects(FRammsGlowMesh& Mesh, FRammsGlowMesh& Hid
 
 	// Rings rising up the wall, fading as they go.
 	const float RingHeight = 4.0f;
-	for (int32 Ring = 0; Ring < RingCount; ++Ring)
+	for (int32 Ring = 0; bVivid && Ring < RingCount; ++Ring)
 	{
 		const float Phase = FMath::Frac(FRammsGlowMesh::Cycle(Time, RingPeriod) + static_cast<float>(Ring) / RingCount);
 		const float Alpha = (1.0f - Phase) * FMath::Min(1.0f, Phase * 6.0f);
@@ -720,7 +722,8 @@ void ARammsGuidanceZones::BuildEffects(FRammsGlowMesh& Mesh, FRammsGlowMesh& Hid
 		for (int32 Index = 0; Index < ChevronCount; ++Index)
 		{
 			const float Phase = FMath::Frac(FRammsGlowMesh::Cycle(Time, ChevronPeriod) - static_cast<float>(Index) / FMath::Max(ChevronCount, 1));
-			const float Alpha = 0.25f + 0.7f * FMath::Square(FMath::Max(0.0f, FMath::Cos(Phase * 2.0f * UE_PI)));
+			// Clean: lit, and still.
+			const float Alpha = bVivid ? 0.25f + 0.7f * FMath::Square(FMath::Max(0.0f, FMath::Cos(Phase * 2.0f * UE_PI))) : 0.7f;
 			const FVector Tip = Front + Forward * (14.0f + Index * 15.0f + Wing * 0.6f);
 			const FVector Back = Tip - Forward * (Wing * 0.6f);
 			Mesh.Strip(Back - Right * Wing, Tip, 5.0f, Tint(Alpha));

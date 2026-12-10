@@ -760,6 +760,20 @@ void URammsSettingsSubsystem::SetCameraOverlayFit(ERammsCameraOverlayFit Fit)
 	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, CameraOverlayFit));
 }
 
+void URammsSettingsSubsystem::SetDetectionBoxStyle(ERammsEffectStyle Style)
+{
+	// Nothing to push: every ARammsDetectionWorldMarker reads it as it draws.
+	URammsUserSettings::Get()->DetectionBoxStyle = Style;
+	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, DetectionBoxStyle));
+}
+
+void URammsSettingsSubsystem::SetZoneStyle(ERammsEffectStyle Style)
+{
+	// Nothing to push: ARammsGuidanceZones reads it as it draws.
+	URammsUserSettings::Get()->ZoneStyle = Style;
+	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, ZoneStyle));
+}
+
 void URammsSettingsSubsystem::SetRobotControlsCameraOverlay(bool bEnable)
 {
 	// Nothing to push: URammsCameraOverlayLibrary reads it as each tap outside the overlay lands.
@@ -1357,4 +1371,6 @@ void URammsSettingsSubsystem::MirrorToPropertyStore()
 	UI->SetPropertyAsBool(TEXT("Settings.TapOffToDeselect"), Settings->bTapOffToDeselect);
 	UI->SetPropertyAsBool(TEXT("Settings.RobotControlsCameraOverlay"), Settings->bRobotControlsCameraOverlay);
 	UI->SetPropertyAsByte(TEXT("Settings.CameraOverlayFit"), static_cast<uint8>(Settings->CameraOverlayFit));
+	UI->SetPropertyAsByte(TEXT("Settings.DetectionBoxStyle"), static_cast<uint8>(Settings->DetectionBoxStyle));
+	UI->SetPropertyAsByte(TEXT("Settings.ZoneStyle"), static_cast<uint8>(Settings->ZoneStyle));
 }
