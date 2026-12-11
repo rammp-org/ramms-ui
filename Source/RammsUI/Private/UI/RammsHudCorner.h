@@ -1,9 +1,10 @@
 // RammsHudCorner.h
 //
-// What the round buttons in the scene's bottom corners (the zoom button, URammsZoomControl, and the
-// view button, URammsViewControl) share about where they may go: they rise above the engine panel
-// (RAMMS_Panel) while it is where they would be, and their cards reach no higher than under the top
-// bar (the bar the settings gear is in).
+// What the round buttons along the bottom of the scene (the zoom button, URammsZoomControl, at the
+// right, the view button, URammsViewControl, at the left, and the arm buttons, URammsArmButtons, in
+// the middle) share about where they may go: they rise above the engine panel (RAMMS_Panel) while it
+// is where they would be, and their cards reach no higher than under the top bar (the bar the
+// settings gear is in).
 
 #pragma once
 
@@ -57,18 +58,18 @@ namespace RammsHudCorner
 	}
 
 	/**
-	 * How far from the bottom of MyGeometry a ButtonSize button EdgeMargin in from the left (bRight
-	 * false) or right edge goes: BottomMargin, or Gap above an engine panel that is where it would be
-	 * there, though no higher than under TopLimit (a panel taller than that is covered at its top,
+	 * How far from the bottom of MyGeometry a row of ButtonSize-tall buttons SpanWidth wide, starting
+	 * SpanLeft from the left, goes: BottomMargin, or Gap above an engine panel that is where it would
+	 * be there, though no higher than under TopLimit (a panel taller than that is covered at its top,
 	 * its title, not at its buttons). Where a panel is drawn, its entrance animation included.
 	 */
-	inline float BottomClearOfPanels(const TArray<TWeakObjectPtr<URammsInteractionPanelBase>>& Panels, const FGeometry& MyGeometry,
-		bool bRight, float EdgeMargin, float BottomMargin, float ButtonSize, float Gap, float TopLimit)
+	inline float BottomClearOfPanelsSpan(const TArray<TWeakObjectPtr<URammsInteractionPanelBase>>& Panels, const FGeometry& MyGeometry,
+		float SpanLeft, float SpanWidth, float BottomMargin, float ButtonSize, float Gap, float TopLimit)
 	{
 		const FVector2D Size = MyGeometry.GetLocalSize();
 		float			Bottom = BottomMargin;
-		const float		ButtonLeft = bRight ? static_cast<float>(Size.X) - EdgeMargin - ButtonSize : EdgeMargin;
-		const float		ButtonRight = ButtonLeft + ButtonSize;
+		const float		ButtonLeft = SpanLeft;
+		const float		ButtonRight = SpanLeft + SpanWidth;
 		const float		ButtonTop = static_cast<float>(Size.Y) - BottomMargin - ButtonSize;
 		const float		ButtonBottom = static_cast<float>(Size.Y) - BottomMargin;
 		for (const TWeakObjectPtr<URammsInteractionPanelBase>& Weak : Panels)
@@ -89,5 +90,13 @@ namespace RammsHudCorner
 			Bottom = FMath::Max(Bottom, FMath::Min(Above, static_cast<float>(Size.Y) - TopLimit - ButtonSize));
 		}
 		return Bottom;
+	}
+
+	/** BottomClearOfPanelsSpan for one ButtonSize button EdgeMargin in from the left (bRight false) or right edge. */
+	inline float BottomClearOfPanels(const TArray<TWeakObjectPtr<URammsInteractionPanelBase>>& Panels, const FGeometry& MyGeometry,
+		bool bRight, float EdgeMargin, float BottomMargin, float ButtonSize, float Gap, float TopLimit)
+	{
+		const float Left = bRight ? static_cast<float>(MyGeometry.GetLocalSize().X) - EdgeMargin - ButtonSize : EdgeMargin;
+		return BottomClearOfPanelsSpan(Panels, MyGeometry, Left, ButtonSize, BottomMargin, ButtonSize, Gap, TopLimit);
 	}
 } // namespace RammsHudCorner

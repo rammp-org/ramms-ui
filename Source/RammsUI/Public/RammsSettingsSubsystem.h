@@ -40,6 +40,7 @@ class URammsCameraProjectionManager;
 class URammsSettingsPanel;
 class URammsZoomControl;
 class URammsViewControl;
+class URammsArmButtons;
 class URammsCameraPoseDebug;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnRammsSettingChanged, FName, SettingName);
@@ -193,6 +194,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
 	void SetShowViewButton(bool bShow);
 
+	/** Show the arm buttons (home the arm, open or close the gripper) at the bottom of the 3D scene. */
+	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
+	void SetShowArmControls(bool bShow);
+
 	/** Mark where each camera's received transform puts it (URammsCameraPoseDebug). */
 	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
 	void SetShowCameraPoses(bool bShow);
@@ -274,6 +279,13 @@ public:
 	/** Viewport Z-order of the view button: as the zoom button's. */
 	static constexpr int32 ViewControlZOrder = 100;
 
+	/** The arm buttons, while they are on the viewport. */
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
+	URammsArmButtons* GetArmButtons() const { return ArmButtons; }
+
+	/** Viewport Z-order of the arm buttons: as the zoom button's. */
+	static constexpr int32 ArmButtonsZOrder = 100;
+
 	/** The camera positions marker, while it is on the viewport. */
 	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
 	URammsCameraPoseDebug* GetCameraPoseDebug() const { return CameraPoseDebug; }
@@ -334,6 +346,9 @@ private:
 	/** Put the view button on the viewport, or take it off, as the setting says. */
 	void ApplyViewButton();
 
+	/** Put the arm buttons on the viewport, or take them off, as the setting says. */
+	void ApplyArmControls();
+
 	/** Put the camera positions marker on the viewport, or take it off, as the setting says. */
 	void ApplyCameraPoses();
 
@@ -369,6 +384,9 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<URammsViewControl> ViewControl;
+
+	UPROPERTY(Transient)
+	TObjectPtr<URammsArmButtons> ArmButtons;
 
 	UPROPERTY(Transient)
 	TObjectPtr<URammsCameraPoseDebug> CameraPoseDebug;

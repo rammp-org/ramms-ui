@@ -86,6 +86,7 @@ void URammsUserSettings::ResetToDefaults()
 	bShowViewButton = true;
 	bShowCameraPoses = false;
 	bShowZoomButton = true;
+	bShowArmControls = false;
 	bDoubleTapDragZoom = true;
 	bTapOffToDeselect = true;
 	bRobotControlsCameraOverlay = false;

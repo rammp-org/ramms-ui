@@ -316,6 +316,20 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Ramms Bridge|Outbound")
 	void PostObjectTappedOnImage(const FString& InstanceId, const FString& StreamId, FVector2D TapPoint, FIntPoint ImageSize);
 
+	/**
+	 * Call from the arm buttons (URammsArmButtons) with what the robot is asked to do with its arm:
+	 *
+	 *   {"event_type": "arm_control", "action": "home_arm"}        the home button: home the arm
+	 *   {"event_type": "arm_control", "action": "toggle_gripper"}  the gripper button: open it if it
+	 *                                                              is closed, close it if it is open
+	 *
+	 * Sent through UIEventsJson like a tap; the UI does nothing else, and keeps no arm or gripper
+	 * state. An empty Action is dropped with a warning; any other is sent as it is, so a project can
+	 * add actions of its own.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Ramms Bridge|Outbound")
+	void PostArmControl(const FString& Action);
+
 	/** Fired with the full {"latest_seq":N,"events":[...]} string after every event. Receiver binds. */
 	UPROPERTY(BlueprintAssignable, Category = "Ramms Bridge|Outbound")
 	FOnRammsUIEventsJson OnUIEventsJsonChanged;

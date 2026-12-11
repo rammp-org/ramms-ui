@@ -21,6 +21,7 @@
 #include "Containers/Ticker.h"
 #include "TimerManager.h"
 #include "Types/ReflectionMetadata.h"
+#include "UI/RammsArmButtons.h"
 #include "UI/RammsCameraPoseDebug.h"
 #include "UI/RammsDetectionWorldLabels.h"
 #include "UI/RammsSettingsPanel.h"
@@ -343,6 +344,11 @@ void URammsSettingsSubsystem::Deinitialize()
 	{
 		ViewControl->RemoveFromParent();
 		ViewControl = nullptr;
+	}
+	if (ArmButtons)
+	{
+		ArmButtons->RemoveFromParent();
+		ArmButtons = nullptr;
 	}
 	if (CameraPoseDebug)
 	{
@@ -689,6 +695,13 @@ void URammsSettingsSubsystem::SetShowViewButton(bool bShow)
 	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, bShowViewButton));
 }
 
+void URammsSettingsSubsystem::SetShowArmControls(bool bShow)
+{
+	URammsUserSettings::Get()->bShowArmControls = bShow;
+	ApplyArmControls();
+	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, bShowArmControls));
+}
+
 void URammsSettingsSubsystem::SetShowCameraPoses(bool bShow)
 {
 	URammsUserSettings::Get()->bShowCameraPoses = bShow;
@@ -831,6 +844,7 @@ void URammsSettingsSubsystem::ResetToDefaults()
 	ApplyBackground();
 	ApplyZoom();
 	ApplyViewButton();
+	ApplyArmControls();
 	ApplyCameraPoses();
 	ApplyPlaneSize();
 	Changed(NAME_None);
@@ -861,6 +875,7 @@ void URammsSettingsSubsystem::ApplyAll()
 	ApplyBackground();
 	ApplyZoom();
 	ApplyViewButton();
+	ApplyArmControls();
 	ApplyCameraPoses();
 	ApplyPlaneSize();
 	MirrorToPropertyStore();
@@ -1218,6 +1233,38 @@ void URammsSettingsSubsystem::ApplyViewButton()
 	}
 }
 
+void URammsSettingsSubsystem::ApplyArmControls()
+{
+	if (ArmButtons && !ArmButtons->IsInViewport())
+	{
+		// Taken off the viewport by something else (RemoveAllWidgets).
+		ArmButtons = nullptr;
+	}
+	if (!URammsUserSettings::Get()->bShowArmControls)
+	{
+		if (ArmButtons)
+		{
+			ArmButtons->RemoveFromParent();
+			ArmButtons = nullptr;
+		}
+		return;
+	}
+	if (ArmButtons)
+	{
+		return;
+	}
+	APlayerController* PC = FindPlayerController();
+	if (!PC)
+	{
+		return;
+	}
+	ArmButtons = CreateWidget<URammsArmButtons>(PC, URammsArmButtons::StaticClass());
+	if (ArmButtons)
+	{
+		ArmButtons->AddToViewport(ArmButtonsZOrder);
+	}
+}
+
 void URammsSettingsSubsystem::ApplyCameraPoses()
 {
 	if (CameraPoseDebug && !CameraPoseDebug->IsInViewport())
@@ -1396,6 +1443,7 @@ void URammsSettingsSubsystem::MirrorToPropertyStore()
 	UI->SetPropertyAsFloat(TEXT("Settings.PlaneSizeCM"), Settings->PlaneSizeCM);
 	UI->SetPropertyAsBool(TEXT("Settings.ShowZoomButton"), Settings->bShowZoomButton);
 	UI->SetPropertyAsBool(TEXT("Settings.ShowViewButton"), Settings->bShowViewButton);
+	UI->SetPropertyAsBool(TEXT("Settings.ShowArmControls"), Settings->bShowArmControls);
 	UI->SetPropertyAsBool(TEXT("Settings.ShowCameraPoses"), Settings->bShowCameraPoses);
 	UI->SetPropertyAsBool(TEXT("Settings.DoubleTapDragZoom"), Settings->bDoubleTapDragZoom);
 	UI->SetPropertyAsBool(TEXT("Settings.TapOffToDeselect"), Settings->bTapOffToDeselect);

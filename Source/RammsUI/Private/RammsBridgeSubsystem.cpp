@@ -387,6 +387,19 @@ void URammsBridgeSubsystem::PostObjectTappedOnImage(const FString& InstanceId, c
 	PushEvent(Event);
 }
 
+void URammsBridgeSubsystem::PostArmControl(const FString& Action)
+{
+	if (Action.IsEmpty())
+	{
+		UE_LOG(LogRammsBridge, Warning, TEXT("[Bridge] arm control with an empty action, dropped"));
+		return;
+	}
+	TSharedRef<FJsonObject> Event = MakeShared<FJsonObject>();
+	Event->SetStringField(TEXT("event_type"), TEXT("arm_control"));
+	Event->SetStringField(TEXT("action"), Action);
+	PushEvent(Event);
+}
+
 void URammsBridgeSubsystem::PushEvent(const TSharedRef<FJsonObject>& Event)
 {
 	Event->SetNumberField(TEXT("seq"), ++Sequence);
