@@ -782,6 +782,21 @@ void URammsSettingsPanel::BuildContent(UVerticalBox* Sections)
 			LOCTEXT("ZoomGestureDesc", "Tap the 3D view, then touch it again and slide down to zoom in or up to zoom out, with one finger."), ZoomGestureControl, false);
 	}
 
+	// ── Robot arm: buttons that ask the robot to home the arm or open or close the gripper
+	{
+		UVerticalBox* Section = AddSection(Sections, LOCTEXT("ArmSection", "Robot arm"));
+		ArmControlsControl = WidgetTree->ConstructWidget<URammsSettingsSwitch>(URammsSettingsSwitch::StaticClass());
+		ArmControlsControl->OnChanged.AddWeakLambda(this, [this](bool bOn) {
+			if (URammsSettingsSubsystem* Settings = URammsSettingsSubsystem::Get(this))
+			{
+				Settings->SetShowArmControls(bOn);
+			}
+		});
+		AddRow(Section, LOCTEXT("ArmControlsTitle", "Arm controls"),
+			LOCTEXT("ArmControlsDesc", "Two buttons at the bottom of the 3D view: the house homes the arm, and the gripper opens or closes the gripper."),
+			ArmControlsControl, false);
+	}
+
 	// ── Display
 	{
 		UVerticalBox* Section = AddSection(Sections, LOCTEXT("DisplaySection", "Display"));
@@ -1348,6 +1363,10 @@ void URammsSettingsPanel::SyncFromSettings(bool bInstant)
 	if (ViewButtonControl)
 	{
 		ViewButtonControl->SetIsOn(Settings->bShowViewButton, bInstant);
+	}
+	if (ArmControlsControl)
+	{
+		ArmControlsControl->SetIsOn(Settings->bShowArmControls, bInstant);
 	}
 	if (ZoomGestureControl)
 	{

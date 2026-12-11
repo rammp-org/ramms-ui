@@ -203,6 +203,9 @@ public:
 	URammsSettingsSwitch* GetViewButtonControl() const { return ViewButtonControl; }
 
 	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
+	URammsSettingsSwitch* GetArmControlsControl() const { return ArmControlsControl; }
+
+	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
 	URammsSettingsSwitch* GetCameraPosesControl() const { return CameraPosesControl; }
 
 	UFUNCTION(BlueprintPure, Category = "RAMMS|Settings")
@@ -383,6 +386,9 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<URammsSettingsSwitch> ViewButtonControl;
+
+	UPROPERTY(Transient)
+	TObjectPtr<URammsSettingsSwitch> ArmControlsControl;
 
 	UPROPERTY(Transient)
 	TObjectPtr<URammsSettingsSwitch> CameraPosesControl;

@@ -341,6 +341,16 @@ public:
 	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Debugging")
 	bool bShowCameraPoses = false;
 
+	// ── Robot arm ───────────────────────────────────────
+
+	/**
+	 * Two buttons at the bottom middle of the 3D scene, between the view and zoom buttons: one to home
+	 * the arm and one to open or close the gripper (URammsArmButtons). A tap sends an arm_control
+	 * event to the robot; the UI does not move the arm itself. Off by default.
+	 */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Arm")
+	bool bShowArmControls = false;
+
 	// ── Zoom ────────────────────────────────────────────
 
 	/**
