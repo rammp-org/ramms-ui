@@ -145,7 +145,9 @@ bool FRammsThemeToken::MakeLoud(URammsUIStyle* Style) const
 	if (const FFloatProperty* P = CastField<FFloatProperty>(Property))
 	{
 		const float Was = P->GetPropertyValue(V);
-		P->SetPropertyValue(V, Was * 2.5f + 6.0f);
+		// An amount (an opacity, a mix) flips to the other end; a size grows well past itself.
+		const bool bAmount = P->HasMetaData(TEXT("ClampMax")) && P->GetFloatMetaData(TEXT("ClampMax")) <= 1.0f;
+		P->SetPropertyValue(V, bAmount ? (Was < 0.5f ? 1.0f : 0.0f) : Was * 2.5f + 6.0f);
 		return true;
 	}
 	if (const FBoolProperty* P = CastField<FBoolProperty>(Property))

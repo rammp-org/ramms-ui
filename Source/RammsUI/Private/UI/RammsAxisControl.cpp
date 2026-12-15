@@ -545,7 +545,7 @@ void URammsAxisControl::ApplyStyle_Implementation()
 		// (the reset) is bare until the pointer is on it.
 		const float R = Style->Border.CornerRadiusMedium;
 		BtnStyle.SetNormal(FSlateRoundedBoxBrush(Style->Colors.Secondary, R, Style->Colors.Border, Style->Border.BorderWidth));
-		BtnStyle.SetHovered(FSlateRoundedBoxBrush(URammsUIStyle::Lighten(Style->Colors.Secondary, 0.08f), R, Style->Colors.Border,
+		BtnStyle.SetHovered(FSlateRoundedBoxBrush(URammsUIStyle::Lighten(Style->Colors.Secondary, Style->Hud.HoverLighten), R, Style->Colors.Border,
 			Style->Border.BorderWidth));
 		BtnStyle.SetPressed(FSlateRoundedBoxBrush(Style->Colors.Primary, R));
 		BtnStyle.SetNormalPadding(FMargin(0.0f));
@@ -570,13 +570,15 @@ void URammsAxisControl::ApplyStyle_Implementation()
 		Bar(PosFill, Style->Slider.ActiveBarColor, Thick);
 		// The live mark: a short upright tick in the warning colour, apart from the accent of the fill.
 		FSlateBrush Tick = URammsUIStyle::MakeRoundedBoxBrush(Style->Colors.Warning, 1.0f);
-		Tick.SetImageSize(FVector2D(3.0, Thick + 10.0));
+		const float Mark = Style->Hud.LiveMarkWidth;
+		const float Tall = Thick + Style->Hud.LiveMarkOverhang;
+		Tick.SetImageSize(FVector2D(Mark, Tall));
 		URammsUIStyle::ApplyRoundedBrushToBorder(LiveMark, Tick);
 		// A border has no size of its own: give each bar its height (and the tick its width) by padding.
 		TrackBar->SetPadding(FMargin(0.0f, Thick * 0.5f));
 		NegFill->SetPadding(FMargin(0.0f, Thick * 0.5f));
 		PosFill->SetPadding(FMargin(0.0f, Thick * 0.5f));
-		LiveMark->SetPadding(FMargin(1.5f, (Thick + 10.0f) * 0.5f));
+		LiveMark->SetPadding(FMargin(Mark * 0.5f, Tall * 0.5f));
 	}
 	if (ResetButton)
 	{

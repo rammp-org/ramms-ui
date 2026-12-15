@@ -291,7 +291,7 @@ void URammsSimLayout::ApplyStyle_Implementation()
 	if (TrayBorder)
 	{
 		FLinearColor Back = Style->Colors.Background;
-		Back.A = 0.6f;
+		Back.A = Style->Hud.StripOpacity;
 		TrayBorder->Background = URammsUIStyle::MakeRoundedBoxBrush(Back, Style->Border.CornerRadiusLarge);
 	}
 	bTrayDirty = true;
@@ -1119,7 +1119,7 @@ void URammsSimLayout::StyleStatus()
 		return;
 	}
 	FLinearColor Back = Style->Colors.Background;
-	Back.A = 0.6f;
+	Back.A = Style->Hud.StripOpacity;
 	StatusBorder->SetBrush(URammsUIStyle::MakeRoundedBoxBrush(Back, Style->Border.CornerRadiusLarge));
 	for (int32 I = 0; I < StatusNames.Num(); ++I)
 	{
@@ -1129,7 +1129,7 @@ void URammsSimLayout::StyleStatus()
 			StatusNames[I]->SetColorAndOpacity(FSlateColor(Style->Colors.TextSecondary));
 			if (UBorder* Chip = Cast<UBorder>(StatusNames[I]->GetParent() ? StatusNames[I]->GetParent()->GetParent() : nullptr))
 			{
-				Chip->SetBrush(URammsUIStyle::MakeRoundedBoxBrush(Style->Colors.Secondary, 12.0f, Style->Colors.Border, Style->Border.BorderWidth));
+				Chip->SetBrush(URammsUIStyle::MakeRoundedBoxBrush(Style->Colors.Secondary, Style->Hud.ChipCornerRadius, Style->Colors.Border, Style->Border.BorderWidth));
 			}
 		}
 		if (StatusValues.IsValidIndex(I) && StatusValues[I])
@@ -1146,7 +1146,7 @@ void URammsSimLayout::StyleStatus()
 			// An outline in the severity's colour: the words stay the text colour, readable on the dark frame.
 			// Whether it shows is TickPrompts' business.
 			const FLinearColor Edge = Severity >= static_cast<uint8>(ERammsControlTextSeverity::Fault) ? Style->Colors.Error : Style->Colors.Warning;
-			PromptFrames[I]->SetBrush(URammsUIStyle::MakeRoundedBoxBrush(Style->Colors.Background, Style->Border.CornerRadiusLarge, Edge, 2.0f));
+			PromptFrames[I]->SetBrush(URammsUIStyle::MakeRoundedBoxBrush(Style->Colors.Background, Style->Border.CornerRadiusLarge, Edge, Style->Hud.PromptOutlineWidth));
 		}
 		if (PromptTexts.IsValidIndex(I) && PromptTexts[I])
 		{

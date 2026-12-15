@@ -550,6 +550,101 @@ struct FRammsInteractionStyle
 };
 
 /**
+ * The control HUD's details that are not a colour of the palette or a size of a group above: how see-through
+ * its strips are, the panels' shadow and edge, the shading of a button under the pointer, the text on a
+ * filled button, the switch, the status chips and prompts. The defaults are the values the HUD drew with
+ * before they were in the theme.
+ */
+USTRUCT(BlueprintType)
+struct FRammsHudStyle
+{
+	GENERATED_BODY()
+
+	/** Words on a filled button (Primary, Error) and on the chosen segment of a choice. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD")
+	FLinearColor TextOnFill = FLinearColor::White;
+
+	/** Words on a light fill: a Warning (amber) or Success (green) button. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD")
+	FLinearColor TextOnLight = FLinearColor(0.02f, 0.02f, 0.02f, 1.0f);
+
+	/** The knob of an Off / On switch. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD")
+	FLinearColor SwitchKnob = FLinearColor::White;
+
+	/** The shadow under a floating panel. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD")
+	FLinearColor PanelShadow = FLinearColor(0.0f, 0.0f, 0.0f, 0.35f);
+
+	/** How opaque the panel tray and the status strip are (the Background colour behind them). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float StripOpacity = 0.6f;
+
+	/** How opaque a floating panel's outline is (the Border colour). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float PanelEdgeOpacity = 0.8f;
+
+	/** How opaque a panel's close button turns (the Error colour) under the pointer. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float CloseHoverOpacity = 0.9f;
+
+	/** A ghost (frameless) button's wash of the text colour under the pointer, and pressed. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float GhostHoverOpacity = 0.14f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float GhostPressedOpacity = 0.24f;
+
+	/** Sim look: how far a button's own surface lightens under the pointer (toward white). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float HoverLighten = 0.08f;
+
+	/** Sim look: how far a filled button darkens under the pointer, and pressed (toward black). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float HoverDarken = 0.12f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float PressedDarken = 0.25f;
+
+	/** A floating panel's title bar buttons (pop out, minimise, close): their size, and their glyphs'. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD")
+	FVector2D HeaderButtonSize = FVector2D(32.0f, 28.0f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD", meta = (ClampMin = "4.0"))
+	float HeaderButtonGlyphSize = 14.0f;
+
+	/** The status strip's chips: their corner radius (a pill at the default). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD", meta = (ClampMin = "0.0"))
+	float ChipCornerRadius = 12.0f;
+
+	/** The outline of a prompt, in its severity's colour. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD", meta = (ClampMin = "0.0"))
+	float PromptOutlineWidth = 2.0f;
+
+	/** An Off / On switch: its knob across, and its track's corner radius. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD", meta = (ClampMin = "4.0"))
+	float SwitchKnobSize = 18.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD", meta = (ClampMin = "0.0"))
+	float SwitchTrackRadius = 12.0f;
+
+	/** Sim look: how opaque a joystick's base is (the Secondary colour), and how far its knob (the Info colour)
+	 *  lightens while held. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float JoystickBaseOpacity = 0.8f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float JoystickHeldLighten = 0.35f;
+
+	/** A slider row's live reading: a tick this wide, standing this far past the track. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD", meta = (ClampMin = "1.0"))
+	float LiveMarkWidth = 3.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD", meta = (ClampMin = "0.0"))
+	float LiveMarkOverhang = 10.0f;
+};
+
+/**
  * DataAsset defining the visual style for RammsUI
  * Create instances in the editor for different themes (Dark, Light, Custom, etc.)
  */
@@ -624,6 +719,10 @@ public:
 	/** Touch-target sizes, header padding, and optional font overrides for interactive elements */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Style")
 	FRammsInteractionStyle Interaction;
+
+	/** The control HUD's details: strip opacity, panel shadow, button shading, switch, chips, prompts. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Style", meta = (DisplayName = "HUD Details"))
+	FRammsHudStyle Hud;
 
 	/** Default fade in animation */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Animations")

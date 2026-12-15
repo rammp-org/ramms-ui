@@ -96,9 +96,9 @@ void URammsJoystickWidget::ApplyStyle_Implementation()
 		// There Primary is the dark fill under white text and the accent is Info: the knob is the accent,
 		// lighter while held, on a base that shows against a dark panel as well as over the scene.
 		ThumbColor = Style->Colors.Info;
-		ThumbActiveColor = FLinearColor::LerpUsingHSV(Style->Colors.Info, FLinearColor::White, 0.35f);
+		ThumbActiveColor = FLinearColor::LerpUsingHSV(Style->Colors.Info, FLinearColor::White, Style->Hud.JoystickHeldLighten);
 		BackgroundColor = Style->Colors.Secondary;
-		BackgroundColor.A = 0.8f;
+		BackgroundColor.A = Style->Hud.JoystickBaseOpacity;
 	}
 
 	if (BackgroundImage)

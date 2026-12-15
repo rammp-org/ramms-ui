@@ -392,6 +392,15 @@ Instance methods on `URammsUIStyle`: `ResetToDarkDefaults()`, `ResetToLightDefau
 
 `URammsUISubsystem` owns the current theme. `SetTheme()` / `SetDarkTheme()` / `SetLightTheme()` fire `OnThemeChanged` and propagate to every live widget. Widgets auto-apply the subsystem theme in `NativeConstruct` when no explicit style is set (`bAutoApplyStyle`).
 
+### The HUD's details — `FRammsHudStyle` (`Hud`)
+
+What the control HUD drew with a fixed value is in the theme's **HUD Details** group:
+- **Colours:** the words on a filled button and on light fills, the switch knob, the panel shadow.
+- **Opacities and shading:** how opaque the panel tray and status strip are, the panel outline, the close button under the pointer, a ghost button's wash, the hover and pressed shading, the joystick's base and held knob.
+- **Sizes:** the panel title bar buttons and their glyphs, the status chips' corner radius, the prompt outline, the switch knob and track, the slider's live mark.
+
+The defaults are the values the HUD used before, so a theme saved without them looks as it did.
+
 ### Editing a theme while it is on screen
 
 A theme asset edited in the editor (its details panel, an undo, Python's `set_editor_property`, or `ApplySimLook` / `CopyFrom` / the resets) broadcasts `URammsUIStyle::OnStyleEdited` (editor builds only; not for transient themes). The control HUD in PIE listens: when the theme it was built from is edited, it is built again, at most ten times a second and on the tab it showed, so a value dragged in the details panel moves on the HUD as it is dragged. `URammsControlHUDSubsystem::SetStyleOverride(Theme)` draws the HUD in another theme until it is cleared with null; while one is set, edits do not rebuild the HUD.

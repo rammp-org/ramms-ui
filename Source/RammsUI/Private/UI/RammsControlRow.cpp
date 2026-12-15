@@ -160,7 +160,7 @@ void URammsControlRow::StyleStepButton(UButton* Button) const
 	FButtonStyle ButtonStyle;
 	ButtonStyle.SetNormal(FSlateRoundedBoxBrush(Style->Colors.Secondary, R, Style->Colors.Border, Style->Border.BorderWidth));
 	ButtonStyle.SetHovered(
-		FSlateRoundedBoxBrush(URammsUIStyle::Lighten(Style->Colors.Secondary, 0.08f), R, Style->Colors.Border, Style->Border.BorderWidth));
+		FSlateRoundedBoxBrush(URammsUIStyle::Lighten(Style->Colors.Secondary, Style->Hud.HoverLighten), R, Style->Colors.Border, Style->Border.BorderWidth));
 	ButtonStyle.SetPressed(FSlateRoundedBoxBrush(Style->Colors.Primary, R));
 	ButtonStyle.SetDisabled(FSlateRoundedBoxBrush(FLinearColor::Transparent, R, Style->Colors.Border, Style->Border.BorderWidth));
 	ButtonStyle.SetNormalPadding(FMargin(0.0f));
@@ -319,15 +319,17 @@ void URammsControlRow::ApplyChoiceState()
 		}
 		if (SegmentLabels.IsValidIndex(I) && SegmentLabels[I])
 		{
-			SegmentLabels[I]->SetColorAndOpacity(FSlateColor(bActive ? FLinearColor::White : Style->Colors.TextSecondary));
+			SegmentLabels[I]->SetColorAndOpacity(FSlateColor(bActive ? Style->Hud.TextOnFill : Style->Colors.TextSecondary));
 		}
 	}
 	if (ToggleTrack && ToggleKnob)
 	{
 		const bool bOn = ShownEnumIndex == 1;
 		URammsUIStyle::ApplyRoundedBrushToBorder(ToggleTrack,
-			URammsUIStyle::MakeRoundedBoxBrush(bOn ? Style->Colors.Primary : Style->Slider.TrackColor, 12.0f));
-		URammsUIStyle::ApplyRoundedBrushToBorder(ToggleKnob, URammsUIStyle::MakeRoundedBoxBrush(FLinearColor::White, 9.0f));
+			URammsUIStyle::MakeRoundedBoxBrush(bOn ? Style->Colors.Primary : Style->Slider.TrackColor, Style->Hud.SwitchTrackRadius));
+		const float Knob = Style->Hud.SwitchKnobSize * 0.5f;
+		URammsUIStyle::ApplyRoundedBrushToBorder(ToggleKnob, URammsUIStyle::MakeRoundedBoxBrush(Style->Hud.SwitchKnob, Knob));
+		ToggleKnob->SetPadding(FMargin(Knob)); // a border has no size of its own
 		if (UOverlaySlot* KnobSlot = Cast<UOverlaySlot>(ToggleKnob->Slot))
 		{
 			KnobSlot->SetHorizontalAlignment(bOn ? HAlign_Right : HAlign_Left);

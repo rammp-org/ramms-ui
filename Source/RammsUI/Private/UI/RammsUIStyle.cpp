@@ -9,9 +9,9 @@
 #include "Styling/CoreStyle.h"
 #include "UObject/Package.h"
 #if WITH_EDITOR
-#include "AssetRegistry/AssetRegistryModule.h"
-#include "Misc/PackageName.h"
-#include "UObject/SavePackage.h"
+	#include "AssetRegistry/AssetRegistryModule.h"
+	#include "Misc/PackageName.h"
+	#include "UObject/SavePackage.h"
 #endif
 
 #if WITH_EDITOR
@@ -411,6 +411,7 @@ void URammsUIStyle::ResetToDarkDefaults()
 	CheckBox = FRammsCheckBoxStyle();
 	ColorPicker = FRammsColorPickerStyle();
 	Interaction = FRammsInteractionStyle();
+	Hud = FRammsHudStyle();
 	FadeInCurve = FRammsAnimationCurve();
 	FadeOutCurve = FRammsAnimationCurve();
 	SlideCurve = FRammsAnimationCurve();
@@ -469,6 +470,7 @@ void URammsUIStyle::CopyFrom(const URammsUIStyle* Source)
 	CheckBox = Source->CheckBox;
 	ColorPicker = Source->ColorPicker;
 	Interaction = Source->Interaction;
+	Hud = Source->Hud;
 	FadeInCurve = Source->FadeInCurve;
 	FadeOutCurve = Source->FadeOutCurve;
 	SlideCurve = Source->SlideCurve;

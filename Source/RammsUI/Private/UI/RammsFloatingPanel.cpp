@@ -196,12 +196,12 @@ void URammsFloatingPanel::ApplyStyle_Implementation()
 	const float R = Style->Border.CornerRadiusLarge;
 	if (Shadow)
 	{
-		Shadow->Background = URammsUIStyle::MakeRoundedBoxBrush(FLinearColor(0.0f, 0.0f, 0.0f, 0.35f), R);
+		Shadow->Background = URammsUIStyle::MakeRoundedBoxBrush(Style->Hud.PanelShadow, R);
 	}
 	if (FrameBorder)
 	{
 		FLinearColor Edge = Style->Colors.Border;
-		Edge.A *= 0.8f;
+		Edge.A *= Style->Hud.PanelEdgeOpacity;
 		FrameBorder->Background = URammsUIStyle::MakeRoundedBoxBrush(Style->Colors.Background, R, Edge, Style->Border.BorderWidth);
 	}
 	if (TitleBar)
@@ -234,12 +234,14 @@ void URammsFloatingPanel::ApplyStyle_Implementation()
 		if (Button)
 		{
 			Button->SetStyle(Style);
+			Button->SetCustomSize(Style->Hud.HeaderButtonSize);
+			Button->SetLabelFontSize(FMath::RoundToInt(Style->Hud.HeaderButtonGlyphSize));
 		}
 	}
 	if (CloseButton)
 	{
 		FLinearColor Red = Style->Colors.Error;
-		Red.A = 0.9f;
+		Red.A = Style->Hud.CloseHoverOpacity;
 		CloseButton->SetGhostHoverColor(Red);
 	}
 	WindowBrush = URammsUIStyle::MakeRoundedBoxBrush(Style->Colors.Background, 0.0f);
