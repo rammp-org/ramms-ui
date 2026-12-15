@@ -765,6 +765,11 @@ public:
 	 */
 	static FRammsTypography MakeDefaultTypography();
 
+private:
+	/** The values changed: the package is dirty, and OnStyleEdited is told (editor, assets only). */
+	void Changed();
+
+public:
 	// ── Instance Utilities ──────────────────────────────────────
 
 	/**
@@ -794,6 +799,17 @@ public:
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Ramms|Theme")
 	void CopyFrom(const URammsUIStyle* Source);
+
+#if WITH_EDITOR
+	DECLARE_MULTICAST_DELEGATE_OneParam(FOnStyleEdited, URammsUIStyle* /*Style*/);
+	/** A theme asset's values changed in the editor: its details panel, an undo, a Python set_editor_property,
+	 *  or one of the calls above (ApplySimLook, CopyFrom, the resets). What draws with it -- the HUD in PIE, a
+	 *  preview -- shows the change at once. Not for transient themes (the HUD's own derived copy). */
+	static FOnStyleEdited OnStyleEdited;
+
+	virtual void PostEditChangeProperty(FPropertyChangedEvent& Event) override;
+	virtual void PostEditUndo() override;
+#endif
 
 #if WITH_EDITOR
 	/**

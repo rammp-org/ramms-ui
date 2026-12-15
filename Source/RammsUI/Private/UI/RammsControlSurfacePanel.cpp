@@ -626,6 +626,11 @@ void URammsControlSurfacePanel::BuildSimGroup(URammsPanelTabEntry* Tab, FName Gr
 
 void URammsControlSurfacePanel::SelectTab(FName Tab)
 {
+	if (TabEntries.Num() == 0)
+	{
+		SelectedTab = Tab; // no tabs yet: the build shows it, if the robot has it
+		return;
+	}
 	if (!TabEntries.ContainsByPredicate([Tab](const URammsPanelTabEntry* Entry) { return Entry && Entry->Name == Tab; }))
 	{
 		return;

@@ -7,6 +7,39 @@
 #include "Components/Slider.h"
 #include "Styling/SlateTypes.h"
 #include "Styling/CoreStyle.h"
+#include "UObject/Package.h"
+#if WITH_EDITOR
+#include "AssetRegistry/AssetRegistryModule.h"
+#include "Misc/PackageName.h"
+#include "UObject/SavePackage.h"
+#endif
+
+#if WITH_EDITOR
+URammsUIStyle::FOnStyleEdited URammsUIStyle::OnStyleEdited;
+
+void URammsUIStyle::PostEditChangeProperty(FPropertyChangedEvent& Event)
+{
+	Super::PostEditChangeProperty(Event);
+	Changed();
+}
+
+void URammsUIStyle::PostEditUndo()
+{
+	Super::PostEditUndo();
+	Changed();
+}
+#endif
+
+void URammsUIStyle::Changed()
+{
+	MarkPackageDirty();
+#if WITH_EDITOR
+	if (!HasAnyFlags(RF_Transient | RF_ClassDefaultObject | RF_ArchetypeObject))
+	{
+		OnStyleEdited.Broadcast(this);
+	}
+#endif
+}
 
 #if WITH_EDITOR
 	#include "UObject/SavePackage.h"
@@ -327,7 +360,7 @@ void URammsUIStyle::ApplySimLook()
 		Interaction.HeaderButtonFont.Size = 12;
 	}
 
-	MarkPackageDirty();
+	Changed();
 }
 
 URammsUIStyle* URammsUIStyle::CreateDefaultLightTheme()
@@ -385,7 +418,7 @@ void URammsUIStyle::ResetToDarkDefaults()
 	ExpandCollapseCurve.Duration = 0.4f;
 	ExpandCollapseCurve.Easing = ERammsUIEasing::EaseInOut;
 
-	MarkPackageDirty();
+	Changed();
 }
 
 void URammsUIStyle::ResetToLightDefaults()
@@ -417,7 +450,7 @@ void URammsUIStyle::ResetToLightDefaults()
 	ColorPicker.ThumbOutlineColor = FLinearColor(1.0f, 1.0f, 1.0f, 0.8f);
 	ColorPicker.SwatchBorderColor = FLinearColor(0.7f, 0.7f, 0.7f, 1.0f);
 
-	MarkPackageDirty();
+	Changed();
 }
 
 void URammsUIStyle::CopyFrom(const URammsUIStyle* Source)
@@ -442,7 +475,7 @@ void URammsUIStyle::CopyFrom(const URammsUIStyle* Source)
 	ScaleCurve = Source->ScaleCurve;
 	ExpandCollapseCurve = Source->ExpandCollapseCurve;
 
-	MarkPackageDirty();
+	Changed();
 }
 
 #if WITH_EDITOR
