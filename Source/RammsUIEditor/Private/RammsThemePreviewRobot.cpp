@@ -18,7 +18,7 @@ bool URammsThemePreviewRobot::Load(const FString& Path, FString& Error)
 	}
 	TSharedPtr<FJsonObject>	  Root;
 	TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(Text);
-	if (!FJsonSerializer::Deserialize(Reader, Root) || !Root.IsValid() || Root->GetStringField(TEXT("format")) != Format)
+	if (!FJsonSerializer::Deserialize(Reader, Root) || !Root.IsValid() || !Root->HasTypedField<EJson::String>(TEXT("format")) || Root->GetStringField(TEXT("format")) != Format)
 	{
 		Error = FString::Printf(TEXT("%s is not a %s file"), *Path, Format);
 		return false;
@@ -39,14 +39,22 @@ bool URammsThemePreviewRobot::Load(const FString& Path, FString& Error)
 	{
 		for (const auto& Pair : (*Obj)->Values)
 		{
-			Values.Add(FName(*Pair.Key), static_cast<float>(Pair.Value->AsNumber()));
+			double Number = 0.0;
+			if (Pair.Value->TryGetNumber(Number))
+			{
+				Values.Add(FName(*Pair.Key), static_cast<float>(Number));
+			}
 		}
 	}
 	if (Root->TryGetObjectField(TEXT("texts"), Obj))
 	{
 		for (const auto& Pair : (*Obj)->Values)
 		{
-			Texts.Add(FName(*Pair.Key), Pair.Value->AsString());
+			FString Words;
+			if (Pair.Value->TryGetString(Words))
+			{
+				Texts.Add(FName(*Pair.Key), Words);
+			}
 		}
 	}
 	LoadedFrom = Path;

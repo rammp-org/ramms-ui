@@ -150,6 +150,16 @@ bool FRammsThemeToken::MakeLoud(URammsUIStyle* Style) const
 		P->SetPropertyValue(V, bAmount ? (Was < 0.5f ? 1.0f : 0.0f) : Was * 2.5f + 6.0f);
 		return true;
 	}
+	if (const FIntProperty* P = CastField<FIntProperty>(Property))
+	{
+		P->SetPropertyValue(V, P->GetPropertyValue(V) * 2 + 4);
+		return true;
+	}
+	if (const FDoubleProperty* P = CastField<FDoubleProperty>(Property))
+	{
+		P->SetPropertyValue(V, P->GetPropertyValue(V) * 2.5 + 6.0);
+		return true;
+	}
 	if (const FBoolProperty* P = CastField<FBoolProperty>(Property))
 	{
 		P->SetPropertyValue(V, !P->GetPropertyValue(V));
@@ -190,6 +200,17 @@ TArray<TSharedPtr<FRammsThemeToken>> RammsThemeTokens::Gather()
 		}
 	}
 	return Out;
+}
+
+TArray<TSharedPtr<FRammsThemeToken>> RammsThemeTokens::Indexed(bool bAgain)
+{
+	static TArray<TSharedPtr<FRammsThemeToken>> Cache;
+	if (bAgain || Cache.Num() == 0)
+	{
+		Cache = Gather();
+		IndexUses(Cache, SourceDirs());
+	}
+	return Cache;
 }
 
 TArray<FString> RammsThemeTokens::SourceDirs()
@@ -260,7 +281,11 @@ void RammsThemeTokens::IndexUses(TArray<TSharedPtr<FRammsThemeToken>>& Tokens, c
 		FString Function;
 		for (int32 I = 0; I < Lines.Num(); ++I)
 		{
-			const FString& Line = Lines[I];
+			FString Line = Lines[I];
+			if (Line.StartsWith(TEXT("}")))
+			{
+				Function.Reset(); // a function's end at column 0: what follows is not in it
+			}
 			if (Line.Len() > 0 && !FChar::IsWhitespace(Line[0]) && Line[0] != '/' && Line[0] != '#')
 			{
 				FRegexMatcher Def(Definition, Line);
@@ -268,6 +293,10 @@ void RammsThemeTokens::IndexUses(TArray<TSharedPtr<FRammsThemeToken>>& Tokens, c
 				{
 					Function = Def.GetCaptureGroup(1);
 				}
+			}
+			if (const int32 Comment = Line.Find(TEXT("//")); Comment != INDEX_NONE)
+			{
+				Line.LeftInline(Comment); // a trailing comment names values, it does not read them
 			}
 			const FString Trimmed = Line.TrimStartAndEnd();
 			if (Trimmed.StartsWith(TEXT("//")) || Trimmed.StartsWith(TEXT("*")) || Trimmed.StartsWith(TEXT("/*")) || IsThemeFactory(Function))

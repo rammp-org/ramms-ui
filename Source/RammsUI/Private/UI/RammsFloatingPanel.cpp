@@ -235,7 +235,7 @@ void URammsFloatingPanel::ApplyStyle_Implementation()
 		{
 			Button->SetStyle(Style);
 			Button->SetCustomSize(Style->Hud.HeaderButtonSize);
-			Button->SetLabelFontSize(FMath::RoundToInt(Style->Hud.HeaderButtonGlyphSize));
+			Button->SetLabelFontSize(Style->Hud.HeaderButtonGlyphSize);
 		}
 	}
 	if (CloseButton)

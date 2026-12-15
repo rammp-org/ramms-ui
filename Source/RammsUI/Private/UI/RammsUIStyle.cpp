@@ -30,6 +30,13 @@ void URammsUIStyle::PostEditUndo()
 }
 #endif
 
+void URammsUIStyle::Changing()
+{
+#if WITH_EDITOR
+	Modify(); // an undo entry, when a transaction is open
+#endif
+}
+
 void URammsUIStyle::Changed()
 {
 	MarkPackageDirty();
@@ -40,11 +47,6 @@ void URammsUIStyle::Changed()
 	}
 #endif
 }
-
-#if WITH_EDITOR
-	#include "UObject/SavePackage.h"
-	#include "AssetRegistry/AssetRegistryModule.h"
-#endif
 
 void URammsUIStyle::ApplyRoundedBrushToBorder(UBorder* Border, const FSlateBrush& Brush)
 {
@@ -296,6 +298,7 @@ URammsUIStyle* URammsUIStyle::CreateSimTheme(const URammsUIStyle* FontSource)
 
 void URammsUIStyle::ApplySimLook()
 {
+	Changing();
 	// Written as the sRGB a person sees and picks; the palette holds linear values, which is how a "40% grey"
 	// button came out light grey under white text.
 	const auto Hex = [](const TCHAR* Code, float Alpha = 1.0f) {
@@ -399,6 +402,13 @@ URammsUIStyle* URammsUIStyle::CreateDefaultLightTheme()
 
 void URammsUIStyle::ResetToDarkDefaults()
 {
+	Changing();
+	SetDarkDefaults();
+	Changed();
+}
+
+void URammsUIStyle::SetDarkDefaults()
+{
 	// Reset all fields to dark defaults (struct default constructors are dark)
 	StyleName = TEXT("Dark");
 	HudLook = ERammsHudLook::Classic;
@@ -418,14 +428,13 @@ void URammsUIStyle::ResetToDarkDefaults()
 	ScaleCurve = FRammsAnimationCurve();
 	ExpandCollapseCurve.Duration = 0.4f;
 	ExpandCollapseCurve.Easing = ERammsUIEasing::EaseInOut;
-
-	Changed();
 }
 
 void URammsUIStyle::ResetToLightDefaults()
 {
-	// Start from dark defaults then apply light overrides (same logic as CreateDefaultLightTheme)
-	ResetToDarkDefaults();
+	// Start from dark defaults then apply light overrides (same logic as CreateDefaultLightTheme); told once, at the end.
+	Changing();
+	SetDarkDefaults();
 
 	StyleName = TEXT("Light");
 	Colors = MakeLightPalette();
@@ -458,6 +467,7 @@ void URammsUIStyle::CopyFrom(const URammsUIStyle* Source)
 {
 	if (!Source)
 		return;
+	Changing();
 
 	StyleName = Source->StyleName;
 	HudLook = Source->HudLook;

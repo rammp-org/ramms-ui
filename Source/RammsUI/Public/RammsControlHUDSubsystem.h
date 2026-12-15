@@ -78,7 +78,8 @@ private:
 
 	void TrySpawn();
 
-	/** Build the HUD again on the tab it showed. */
+	/** Build the HUD again on the tab last picked. It is a new HUD: floating panels come back from their saved
+	 *  places, groups and a held joystick start afresh. */
 	void Rebuild();
 
 #if WITH_EDITOR
@@ -105,5 +106,7 @@ private:
 	/** The theme the HUD was built from (the settings' Style, else the UI subsystem's theme), before any Sim
 	 *  look was derived over it. */
 	TWeakObjectPtr<URammsUIStyle> BuiltFrom;
-	TWeakObjectPtr<UWorld>		  SubscribedWorld;
+	/** Rebuild is building the HUD again: SpawnHUD leaves the player's input mode alone. */
+	bool				   bRebuilding = false;
+	TWeakObjectPtr<UWorld> SubscribedWorld;
 };

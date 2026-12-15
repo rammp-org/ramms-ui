@@ -1,6 +1,7 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "UI/RammsControlRow.h"
+#include "Brushes/SlateRoundedBoxBrush.h"
 #include "UI/RammsAxisControl.h"
 #include "UI/RammsButton.h"
 #include "UI/RammsUIStyle.h"

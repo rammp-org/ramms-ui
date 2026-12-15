@@ -610,8 +610,8 @@ struct FRammsHudStyle
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD")
 	FVector2D HeaderButtonSize = FVector2D(32.0f, 28.0f);
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD", meta = (ClampMin = "4.0"))
-	float HeaderButtonGlyphSize = 14.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD", meta = (ClampMin = "4"))
+	int32 HeaderButtonGlyphSize = 14;
 
 	/** The status strip's chips: their corner radius (a pill at the default). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD", meta = (ClampMin = "0.0"))
@@ -621,7 +621,8 @@ struct FRammsHudStyle
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD", meta = (ClampMin = "0.0"))
 	float PromptOutlineWidth = 2.0f;
 
-	/** An Off / On switch: its knob across, and its track's corner radius. */
+	/** An Off / On switch: its knob across (the track's height follows the row's, so keep it under about 24),
+	 *  and its track's corner radius. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD", meta = (ClampMin = "4.0"))
 	float SwitchKnobSize = 18.0f;
 
@@ -865,8 +866,12 @@ public:
 	static FRammsTypography MakeDefaultTypography();
 
 private:
+	/** About to change the values: recorded for undo (editor). */
+	void Changing();
 	/** The values changed: the package is dirty, and OnStyleEdited is told (editor, assets only). */
 	void Changed();
+	/** The dark defaults, without telling anyone (the resets do). */
+	void SetDarkDefaults();
 
 public:
 	// ── Instance Utilities ──────────────────────────────────────

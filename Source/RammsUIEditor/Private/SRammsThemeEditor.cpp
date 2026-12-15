@@ -9,6 +9,8 @@
 #include "UI/RammsUIStyle.h"
 #include "Blueprint/UserWidget.h"
 #include "Editor.h"
+#include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
 #include "Engine/GameInstance.h"
 #include "Engine/LocalPlayer.h"
 #include "FileHelpers.h"
@@ -54,9 +56,10 @@ namespace
 	{
 		for (const FWorldContext& Context : GEngine->GetWorldContexts())
 		{
-			if (Context.WorldType == EWorldType::PIE && Context.World())
+			UWorld* World = Context.WorldType == EWorldType::PIE ? Context.World() : nullptr;
+			if (World && World->GetNetMode() != NM_DedicatedServer && World->GetGameInstance() && World->GetGameInstance()->GetFirstLocalPlayerController())
 			{
-				return Context.World();
+				return World; // a player's world, not a server's
 			}
 		}
 		return nullptr;
@@ -90,11 +93,16 @@ namespace
 
 void SRammsThemeEditor::Construct(const FArguments& InArgs)
 {
-	Tokens = RammsThemeTokens::Gather();
-	RammsThemeTokens::IndexUses(Tokens, RammsThemeTokens::SourceDirs());
+	Tokens = RammsThemeTokens::Indexed(false);
 	Shown = Tokens;
 	LoadRobot();
 	EditedHandle = URammsUIStyle::OnStyleEdited.AddSP(this, &SRammsThemeEditor::OnStyleEdited);
+	// The preview panel lives in the editor world: let it go with that world, and build it again in the next.
+	WorldCleanupHandle = FWorldDelegates::OnWorldCleanup.AddSP(this, &SRammsThemeEditor::OnWorldCleanup);
+	MapOpenedHandle = FEditorDelegates::OnMapOpened.AddLambda([this](const FString&, bool) { Refresh(); });
+	// A HUD in a PIE started after the pick points it out too; one that ended holds no override of ours.
+	PIEStartedHandle = FEditorDelegates::PostPIEStarted.AddLambda([this](bool) { RefreshPIE(); });
+	PIEEndedHandle = FEditorDelegates::EndPIE.AddLambda([this](bool) { bPIEOverridden = false; });
 
 	FPropertyEditorModule& PropertyEditor = FModuleManager::LoadModuleChecked<FPropertyEditorModule>("PropertyEditor");
 	FDetailsViewArgs	   Args;
@@ -112,7 +120,7 @@ void SRammsThemeEditor::Construct(const FArguments& InArgs)
 								+ SSplitter::Slot().Value(0.65f)
 									  [SNew(SVerticalBox)
 										  + SVerticalBox::Slot().AutoHeight().Padding(4)
-												[SNew(SSearchBox).HintText(LOCTEXT("Search", "Find a value (Colors.Primary, Body, Thumb ...)")).OnTextChanged_Lambda([this](const FText& Text) { Filter = Text.ToString(); FilterTokens(); })]
+												[SAssignNew(SearchBox, SSearchBox).HintText(LOCTEXT("Search", "Find a value (Colors.Primary, Body, Thumb ...)")).OnTextChanged_Lambda([this](const FText& Text) { Filter = Text.ToString(); FilterTokens(); })]
 										  + SVerticalBox::Slot().FillHeight(1.0f)
 												[SAssignNew(TokenList, SListView<FTokenPtr>)
 														.ListItemsSource(&Shown)
@@ -146,6 +154,10 @@ void SRammsThemeEditor::Construct(const FArguments& InArgs)
 SRammsThemeEditor::~SRammsThemeEditor()
 {
 	URammsUIStyle::OnStyleEdited.Remove(EditedHandle);
+	FWorldDelegates::OnWorldCleanup.Remove(WorldCleanupHandle);
+	FEditorDelegates::OnMapOpened.Remove(MapOpenedHandle);
+	FEditorDelegates::PostPIEStarted.Remove(PIEStartedHandle);
+	FEditorDelegates::EndPIE.Remove(PIEEndedHandle);
 	if (bPIEOverridden && GEngine)
 	{
 		ClearPIE();
@@ -184,6 +196,15 @@ TSharedRef<SWidget> SRammsThemeEditor::MakeToolbar()
 			  [SNew(SButton).Text(LOCTEXT("Save", "Save")).ToolTipText(LOCTEXT("SaveTip", "Save the theme asset")).IsEnabled_Lambda([this] { return Theme && Theme->GetPackage()->IsDirty(); }).OnClicked(this, &SRammsThemeEditor::SaveTheme)]
 		+ SHorizontalBox::Slot().AutoWidth().Padding(6, 0)
 			  [SNew(SButton).Text(LOCTEXT("Capture", "Robot from PIE")).ToolTipText(LOCTEXT("CaptureTip", "Preview the controls of the robot playing in PIE (saved in Saved/RammsUI/ThemePreviewRobot.json)")).IsEnabled_Lambda([] { return FirstPIEWorld() != nullptr; }).OnClicked(this, &SRammsThemeEditor::CaptureRobotFromPIE)]
+		+ SHorizontalBox::Slot().AutoWidth().Padding(6, 0)
+			  [SNew(SButton).Text(LOCTEXT("Rescan", "Rescan source")).ToolTipText(LOCTEXT("RescanTip", "Find again where the C++ reads each value (read once per editor session)")).OnClicked_Lambda([this] {
+				  Tokens = RammsThemeTokens::Indexed(true);
+				  Selected = nullptr;
+				  SelectedUses.Reset();
+				  UseList->RequestListRefresh();
+				  FilterTokens();
+				  return FReply::Handled();
+			  })]
 		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(12, 0, 6, 0)[Check(LOCTEXT("Blink", "Blink"), LOCTEXT("BlinkTip", "A picked value blinks between loud and its own"), &bBlink, [this] { bLoudPhase = true; Refresh(); })]
 		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(6, 0)[Check(LOCTEXT("InPIE", "Point out in PIE"), LOCTEXT("InPIETip", "A picked value is pointed out on the HUD in PIE too (steady: it does not blink there)"), &bPointOutInPIE, [this] { RefreshPIE(); })];
 }
@@ -259,6 +280,7 @@ void SRammsThemeEditor::PointOut(const FString& Path)
 	}
 	if (!Shown.Contains(*Found))
 	{
+		SearchBox->SetText(FText::GetEmpty()); // clears the filter too
 		Filter.Reset();
 		FilterTokens();
 	}
@@ -292,8 +314,7 @@ URammsUIStyle* SRammsThemeEditor::StyleToShow()
 	{
 		return Theme;
 	}
-	LoudCopy = NewObject<URammsUIStyle>(GetTransientPackage(), NAME_None, RF_Transient);
-	LoudCopy->CopyFrom(Theme);
+	LoudCopy = CopyTheme();
 	return Selected->MakeLoud(LoudCopy) ? LoudCopy.Get() : Theme.Get();
 }
 
@@ -321,12 +342,38 @@ void SRammsThemeEditor::Refresh()
 	RebuildBoard(Drawn);
 }
 
+URammsUIStyle* SRammsThemeEditor::CopyTheme() const
+{
+	URammsUIStyle* Copy = DuplicateObject<URammsUIStyle>(Theme, GetTransientPackage());
+	Copy->ClearFlags(RF_Public | RF_Standalone); // collected once nothing draws with it
+	Copy->SetFlags(RF_Transient);
+	return Copy;
+}
+
+void SRammsThemeEditor::Restyle()
+{
+	URammsUIStyle* Drawn = StyleToShow();
+	if (Panel && Drawn)
+	{
+		Panel->SetStyle(Drawn);
+	}
+	RebuildBoard(Drawn);
+}
+
+void SRammsThemeEditor::OnWorldCleanup(UWorld* World, bool, bool)
+{
+	if (Panel && Panel->GetWorld() == World)
+	{
+		PanelSlot->SetContent(SNullWidget::NullWidget);
+		Panel = nullptr;
+	}
+}
+
 void SRammsThemeEditor::RefreshPIE()
 {
 	if (Theme && Selected && bPointOutInPIE)
 	{
-		PIECopy = NewObject<URammsUIStyle>(GetTransientPackage(), NAME_None, RF_Transient);
-		PIECopy->CopyFrom(Theme);
+		PIECopy = CopyTheme();
 		Selected->MakeLoud(PIECopy);
 		PushToPIE(PIECopy);
 	}
@@ -375,7 +422,8 @@ void SRammsThemeEditor::RebuildBoard(URammsUIStyle* Drawn)
 				[SNew(SBox).WidthOverride(124.0f)
 						[SNew(SBorder).BorderImage(FAppStyle::GetBrush("WhiteBrush")).BorderBackgroundColor(FLinearColor(Background.R, Background.G, Background.B, 1.0f)).Padding(6)[SNew(SVerticalBox) + SVerticalBox::Slot().AutoHeight()[SNew(SBox).HeightOverride(26.0f)[SNew(SImage).Image(FAppStyle::GetBrush("WhiteBrush")).ColorAndOpacity(FSlateColor(*C))]] + SVerticalBox::Slot().AutoHeight().Padding(0, 3, 0, 0)[SNew(STextBlock).Text(FText::FromString(Token->Name)).ColorAndOpacity(Drawn->Colors.TextPrimary)] + SVerticalBox::Slot().AutoHeight()[SNew(STextBlock).ColorAndOpacity(Drawn->Colors.TextSecondary).Text(FText::FromString(FString::Printf(TEXT("%s  %.1f:1"), *Token->Describe(Drawn), RammsThemeTokens::Contrast(Opaque, Background))))]]]];
 		}
-		if (Token->Group == TEXT("Typography"))
+		const FStructProperty* AsStruct = CastField<FStructProperty>(Token->Property);
+		if (Token->Group == TEXT("Typography") && AsStruct && AsStruct->Struct == FSlateFontInfo::StaticStruct())
 		{
 			const FSlateFontInfo* Font = static_cast<const FSlateFontInfo*>(Token->Value(Drawn));
 			if (Font && Font->Size > 0)
@@ -400,7 +448,12 @@ void SRammsThemeEditor::PushToPIE(URammsUIStyle* Drawn)
 
 void SRammsThemeEditor::ClearPIE()
 {
-	ForEachPIEHud([](URammsControlHUDSubsystem* Hud) { Hud->SetStyleOverride(nullptr); });
+	ForEachPIEHud([this](URammsControlHUDSubsystem* Hud) {
+		if (Hud->GetStyleOverride() == PIECopy) // not another tool's
+		{
+			Hud->SetStyleOverride(nullptr);
+		}
+	});
 	bPIEOverridden = false;
 }
 
@@ -409,7 +462,7 @@ EActiveTimerReturnType SRammsThemeEditor::Blink(double, float)
 	if (Selected && bBlink)
 	{
 		bLoudPhase = !bLoudPhase;
-		Refresh();
+		Restyle();
 	}
 	return EActiveTimerReturnType::Continue;
 }

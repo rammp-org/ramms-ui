@@ -59,7 +59,12 @@ private:
 
 	/** Draw the preview (and the PIE HUD, when pointing out) in the theme as it is now. */
 	void Refresh();
-	void RefreshSoon();
+	/** The preview in the blink's phase: the panel restyled where it is (a drag on it carries on). */
+	void Restyle();
+	/** A transient copy of the theme, every property of it (not CopyFrom's list). */
+	URammsUIStyle* CopyTheme() const;
+	void		   OnWorldCleanup(UWorld* World, bool bSessionEnded, bool bCleanupResources);
+	void		   RefreshSoon();
 	/** Point the picked value out on the HUD in PIE, or give the HUD its own theme back. */
 	void				   RefreshPIE();
 	void				   RebuildBoard(URammsUIStyle* Shown);
@@ -90,10 +95,15 @@ private:
 	TSharedPtr<SBox>				 PanelSlot;
 	TSharedPtr<SVerticalBox>		 Board;
 
-	bool			bBlink = true;
-	bool			bLoudPhase = true;
-	bool			bPointOutInPIE = true;
-	bool			bPIEOverridden = false;
-	bool			bRefreshQueued = false;
-	FDelegateHandle EditedHandle;
+	bool						 bBlink = true;
+	bool						 bLoudPhase = true;
+	bool						 bPointOutInPIE = true;
+	bool						 bPIEOverridden = false;
+	bool						 bRefreshQueued = false;
+	FDelegateHandle				 EditedHandle;
+	FDelegateHandle				 WorldCleanupHandle;
+	FDelegateHandle				 MapOpenedHandle;
+	FDelegateHandle				 PIEStartedHandle;
+	FDelegateHandle				 PIEEndedHandle;
+	TSharedPtr<class SSearchBox> SearchBox;
 };

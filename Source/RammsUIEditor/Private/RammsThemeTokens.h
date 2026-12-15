@@ -56,6 +56,10 @@ namespace RammsThemeTokens
 	 *  them, and are left out. */
 	void IndexUses(TArray<TSharedPtr<FRammsThemeToken>>& Tokens, const TArray<FString>& Dirs);
 
+	/** Gather + IndexUses over SourceDirs, done once per editor session (reading the source takes a moment);
+	 *  bAgain does it again. */
+	TArray<TSharedPtr<FRammsThemeToken>> Indexed(bool bAgain);
+
 	/** The source folders to index: this project's and its plugins'. */
 	TArray<FString> SourceDirs();
 
