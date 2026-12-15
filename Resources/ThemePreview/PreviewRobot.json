@@ -1,0 +1,629 @@
+{
+	"format": "ramms-control-surface/1",
+	"surface":
+	{
+		"robotName": "BP_RammpGen1_Ramms_C_0",
+		"groups": [
+			"Drive",
+			"Casters",
+			"Lift",
+			"Arm",
+			"Gripper",
+			"Camera",
+			"Safety"
+		],
+		"axes": [
+			{
+				"id": "drive.forward",
+				"group": "Drive",
+				"displayName": "Forward",
+				"kind": "Continuous",
+				"units": "Normalized",
+				"range":
+				{
+					"x": -1,
+					"y": 1
+				},
+				"defaultValue": 0,
+				"bReadback": true,
+				"bReadOnly": false,
+				"order": 0,
+				"pairedAxis": "drive.turn",
+				"regionOutline": [],
+				"enumLabels": []
+			},
+			{
+				"id": "drive.turn",
+				"group": "Drive",
+				"displayName": "Turn",
+				"kind": "Continuous",
+				"units": "Normalized",
+				"range":
+				{
+					"x": -1,
+					"y": 1
+				},
+				"defaultValue": 0,
+				"bReadback": true,
+				"bReadOnly": false,
+				"order": 1,
+				"pairedAxis": "drive.forward",
+				"regionOutline": [],
+				"enumLabels": []
+			},
+			{
+				"id": "lift.front_caster_swing_arm",
+				"group": "Casters",
+				"displayName": "front caster swing arm",
+				"kind": "Position",
+				"units": "Degrees",
+				"range":
+				{
+					"x": -45,
+					"y": 45
+				},
+				"defaultValue": 0,
+				"bReadback": true,
+				"bReadOnly": false,
+				"order": 0,
+				"pairedAxis": "None",
+				"regionOutline": [],
+				"enumLabels": []
+			},
+			{
+				"id": "lift.rear_caster_swing_arm",
+				"group": "Casters",
+				"displayName": "rear caster swing arm",
+				"kind": "Position",
+				"units": "Degrees",
+				"range":
+				{
+					"x": -45,
+					"y": 45
+				},
+				"defaultValue": 0,
+				"bReadback": true,
+				"bReadOnly": false,
+				"order": 1,
+				"pairedAxis": "None",
+				"regionOutline": [],
+				"enumLabels": []
+			},
+			{
+				"id": "lift.motor_swing_arm_l",
+				"group": "Lift",
+				"displayName": "motor swing arm l",
+				"kind": "Position",
+				"units": "Degrees",
+				"range":
+				{
+					"x": -45,
+					"y": 45
+				},
+				"defaultValue": 0,
+				"bReadback": true,
+				"bReadOnly": false,
+				"order": 2,
+				"pairedAxis": "None",
+				"regionOutline": [],
+				"enumLabels": []
+			},
+			{
+				"id": "lift.motor_swing_arm_r",
+				"group": "Lift",
+				"displayName": "motor swing arm r",
+				"kind": "Position",
+				"units": "Degrees",
+				"range":
+				{
+					"x": -45,
+					"y": 45
+				},
+				"defaultValue": 0,
+				"bReadback": true,
+				"bReadOnly": false,
+				"order": 3,
+				"pairedAxis": "None",
+				"regionOutline": [],
+				"enumLabels": []
+			},
+			{
+				"id": "lift.dw_main_plate_l",
+				"group": "Lift",
+				"displayName": "dw main plate l",
+				"kind": "Position",
+				"units": "Centimeters",
+				"range":
+				{
+					"x": -40,
+					"y": 40
+				},
+				"defaultValue": 0,
+				"bReadback": true,
+				"bReadOnly": false,
+				"order": 4,
+				"pairedAxis": "None",
+				"regionOutline": [],
+				"enumLabels": []
+			},
+			{
+				"id": "lift.dw_main_plate_r",
+				"group": "Lift",
+				"displayName": "dw main plate r",
+				"kind": "Position",
+				"units": "Centimeters",
+				"range":
+				{
+					"x": -40,
+					"y": 40
+				},
+				"defaultValue": 0,
+				"bReadback": true,
+				"bReadOnly": false,
+				"order": 5,
+				"pairedAxis": "None",
+				"regionOutline": [],
+				"enumLabels": []
+			},
+			{
+				"id": "arm.forward",
+				"group": "Arm",
+				"displayName": "Forward",
+				"kind": "Continuous",
+				"units": "Normalized",
+				"range":
+				{
+					"x": -1,
+					"y": 1
+				},
+				"defaultValue": 0,
+				"bReadback": true,
+				"bReadOnly": false,
+				"order": 0,
+				"pairedAxis": "arm.strafe",
+				"regionOutline": [],
+				"enumLabels": []
+			},
+			{
+				"id": "arm.strafe",
+				"group": "Arm",
+				"displayName": "Strafe",
+				"kind": "Continuous",
+				"units": "Normalized",
+				"range":
+				{
+					"x": -1,
+					"y": 1
+				},
+				"defaultValue": 0,
+				"bReadback": true,
+				"bReadOnly": false,
+				"order": 1,
+				"pairedAxis": "arm.forward",
+				"regionOutline": [],
+				"enumLabels": []
+			},
+			{
+				"id": "arm.up",
+				"group": "Arm",
+				"displayName": "Up",
+				"kind": "Continuous",
+				"units": "Normalized",
+				"range":
+				{
+					"x": -1,
+					"y": 1
+				},
+				"defaultValue": 0,
+				"bReadback": true,
+				"bReadOnly": false,
+				"order": 2,
+				"pairedAxis": "None",
+				"regionOutline": [],
+				"enumLabels": []
+			},
+			{
+				"id": "arm.pitch",
+				"group": "Arm",
+				"displayName": "Pitch",
+				"kind": "Continuous",
+				"units": "Normalized",
+				"range":
+				{
+					"x": -1,
+					"y": 1
+				},
+				"defaultValue": 0,
+				"bReadback": true,
+				"bReadOnly": false,
+				"order": 3,
+				"pairedAxis": "arm.yaw",
+				"regionOutline": [],
+				"enumLabels": []
+			},
+			{
+				"id": "arm.yaw",
+				"group": "Arm",
+				"displayName": "Yaw",
+				"kind": "Continuous",
+				"units": "Normalized",
+				"range":
+				{
+					"x": -1,
+					"y": 1
+				},
+				"defaultValue": 0,
+				"bReadback": true,
+				"bReadOnly": false,
+				"order": 4,
+				"pairedAxis": "arm.pitch",
+				"regionOutline": [],
+				"enumLabels": []
+			},
+			{
+				"id": "arm.roll",
+				"group": "Arm",
+				"displayName": "Roll",
+				"kind": "Continuous",
+				"units": "Normalized",
+				"range":
+				{
+					"x": -1,
+					"y": 1
+				},
+				"defaultValue": 0,
+				"bReadback": true,
+				"bReadOnly": false,
+				"order": 5,
+				"pairedAxis": "None",
+				"regionOutline": [],
+				"enumLabels": []
+			},
+			{
+				"id": "arm.resync",
+				"group": "Arm",
+				"displayName": "Resync target",
+				"kind": "Action",
+				"units": "None",
+				"range":
+				{
+					"x": -1,
+					"y": 1
+				},
+				"defaultValue": 0,
+				"bReadback": false,
+				"bReadOnly": false,
+				"order": 6,
+				"pairedAxis": "None",
+				"regionOutline": [],
+				"enumLabels": []
+			},
+			{
+				"id": "gripper.open",
+				"group": "Gripper",
+				"displayName": "Open",
+				"kind": "Action",
+				"units": "None",
+				"range":
+				{
+					"x": -1,
+					"y": 1
+				},
+				"defaultValue": 0,
+				"bReadback": false,
+				"bReadOnly": false,
+				"order": 0,
+				"pairedAxis": "None",
+				"regionOutline": [],
+				"enumLabels": []
+			},
+			{
+				"id": "gripper.close",
+				"group": "Gripper",
+				"displayName": "Close",
+				"kind": "Action",
+				"units": "None",
+				"range":
+				{
+					"x": -1,
+					"y": 1
+				},
+				"defaultValue": 0,
+				"bReadback": false,
+				"bReadOnly": false,
+				"order": 1,
+				"pairedAxis": "None",
+				"regionOutline": [],
+				"enumLabels": []
+			},
+			{
+				"id": "gripper.toggle",
+				"group": "Gripper",
+				"displayName": "Toggle",
+				"kind": "Action",
+				"units": "None",
+				"range":
+				{
+					"x": -1,
+					"y": 1
+				},
+				"defaultValue": 0,
+				"bReadback": false,
+				"bReadOnly": false,
+				"order": 2,
+				"pairedAxis": "None",
+				"regionOutline": [],
+				"enumLabels": []
+			},
+			{
+				"id": "gripper.closed",
+				"group": "Gripper",
+				"displayName": "Closed",
+				"kind": "Position",
+				"units": "Normalized",
+				"range":
+				{
+					"x": 0,
+					"y": 1
+				},
+				"defaultValue": 0,
+				"bReadback": true,
+				"bReadOnly": true,
+				"order": 3,
+				"pairedAxis": "None",
+				"regionOutline": [],
+				"enumLabels": []
+			},
+			{
+				"id": "camera.next",
+				"group": "Camera",
+				"displayName": "Next camera",
+				"kind": "Action",
+				"units": "None",
+				"range":
+				{
+					"x": -1,
+					"y": 1
+				},
+				"defaultValue": 0,
+				"bReadback": false,
+				"bReadOnly": false,
+				"order": 0,
+				"pairedAxis": "None",
+				"regionOutline": [],
+				"enumLabels": []
+			},
+			{
+				"id": "camera.reset",
+				"group": "Camera",
+				"displayName": "Reset view",
+				"kind": "Action",
+				"units": "None",
+				"range":
+				{
+					"x": -1,
+					"y": 1
+				},
+				"defaultValue": 0,
+				"bReadback": false,
+				"bReadOnly": false,
+				"order": 1,
+				"pairedAxis": "None",
+				"regionOutline": [],
+				"enumLabels": []
+			},
+			{
+				"id": "camera.orbit_pitch",
+				"group": "Camera",
+				"displayName": "Orbit pitch",
+				"kind": "Continuous",
+				"units": "Normalized",
+				"range":
+				{
+					"x": -1,
+					"y": 1
+				},
+				"defaultValue": 0,
+				"bReadback": false,
+				"bReadOnly": false,
+				"order": 2,
+				"pairedAxis": "camera.orbit_yaw",
+				"regionOutline": [],
+				"enumLabels": []
+			},
+			{
+				"id": "camera.orbit_yaw",
+				"group": "Camera",
+				"displayName": "Orbit yaw",
+				"kind": "Continuous",
+				"units": "Normalized",
+				"range":
+				{
+					"x": -1,
+					"y": 1
+				},
+				"defaultValue": 0,
+				"bReadback": false,
+				"bReadOnly": false,
+				"order": 3,
+				"pairedAxis": "camera.orbit_pitch",
+				"regionOutline": [],
+				"enumLabels": []
+			},
+			{
+				"id": "camera.zoom",
+				"group": "Camera",
+				"displayName": "Zoom",
+				"kind": "Continuous",
+				"units": "Normalized",
+				"range":
+				{
+					"x": -1,
+					"y": 1
+				},
+				"defaultValue": 0,
+				"bReadback": false,
+				"bReadOnly": false,
+				"order": 4,
+				"pairedAxis": "None",
+				"regionOutline": [],
+				"enumLabels": []
+			},
+			{
+				"id": "safety.estop",
+				"group": "Safety",
+				"displayName": "E-stop",
+				"kind": "Action",
+				"units": "None",
+				"range":
+				{
+					"x": -1,
+					"y": 1
+				},
+				"defaultValue": 0,
+				"bReadback": false,
+				"bReadOnly": false,
+				"order": 0,
+				"pairedAxis": "None",
+				"regionOutline": [],
+				"enumLabels": []
+			},
+			{
+				"id": "safety.reset",
+				"group": "Safety",
+				"displayName": "Reset E-stop",
+				"kind": "Action",
+				"units": "None",
+				"range":
+				{
+					"x": -1,
+					"y": 1
+				},
+				"defaultValue": 0,
+				"bReadback": false,
+				"bReadOnly": false,
+				"order": 1,
+				"pairedAxis": "None",
+				"regionOutline": [],
+				"enumLabels": []
+			},
+			{
+				"id": "safety.power_loss",
+				"group": "Safety",
+				"displayName": "Cut power",
+				"kind": "Action",
+				"units": "None",
+				"range":
+				{
+					"x": -1,
+					"y": 1
+				},
+				"defaultValue": 0,
+				"bReadback": false,
+				"bReadOnly": false,
+				"order": 2,
+				"pairedAxis": "None",
+				"regionOutline": [],
+				"enumLabels": []
+			},
+			{
+				"id": "safety.power_restore",
+				"group": "Safety",
+				"displayName": "Restore power",
+				"kind": "Action",
+				"units": "None",
+				"range":
+				{
+					"x": -1,
+					"y": 1
+				},
+				"defaultValue": 0,
+				"bReadback": false,
+				"bReadOnly": false,
+				"order": 3,
+				"pairedAxis": "None",
+				"regionOutline": [],
+				"enumLabels": []
+			},
+			{
+				"id": "safety.state",
+				"group": "Safety",
+				"displayName": "Stop state",
+				"kind": "Enum",
+				"units": "None",
+				"range":
+				{
+					"x": 0,
+					"y": 3
+				},
+				"defaultValue": 0,
+				"bReadback": true,
+				"bReadOnly": true,
+				"order": 4,
+				"pairedAxis": "None",
+				"regionOutline": [],
+				"enumLabels": [
+					"Running",
+					"E-stop",
+					"Power lost",
+					"Power lost, e-stop set"
+				]
+			},
+			{
+				"id": "safety.status",
+				"group": "Safety",
+				"displayName": "Stop status",
+				"kind": "Text",
+				"units": "None",
+				"range":
+				{
+					"x": 0,
+					"y": 2
+				},
+				"defaultValue": 0,
+				"bReadback": true,
+				"bReadOnly": true,
+				"order": 5,
+				"pairedAxis": "None",
+				"regionOutline": [],
+				"enumLabels": []
+			}
+		]
+	},
+	"values":
+	{
+		"drive.forward": 0,
+		"drive.turn": 0,
+		"lift.front_caster_swing_arm": 0,
+		"lift.rear_caster_swing_arm": 0,
+		"lift.motor_swing_arm_l": 0,
+		"lift.motor_swing_arm_r": 0,
+		"lift.dw_main_plate_l": 0,
+		"lift.dw_main_plate_r": 0,
+		"arm.forward": 0,
+		"arm.strafe": 0,
+		"arm.up": 0,
+		"arm.pitch": 0,
+		"arm.yaw": 0,
+		"arm.roll": 0,
+		"arm.resync": 0,
+		"gripper.open": 0,
+		"gripper.close": 0,
+		"gripper.toggle": 0,
+		"gripper.closed": 0,
+		"camera.next": 0,
+		"camera.reset": 0,
+		"camera.orbit_pitch": 0,
+		"camera.orbit_yaw": 0,
+		"camera.zoom": 0,
+		"safety.estop": 0,
+		"safety.reset": 0,
+		"safety.power_loss": 0,
+		"safety.power_restore": 0,
+		"safety.state": 0
+	},
+	"texts":
+	{
+		"safety.status": "Ready"
+	}
+}

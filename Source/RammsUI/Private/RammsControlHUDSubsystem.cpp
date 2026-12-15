@@ -15,6 +15,11 @@
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 
+namespace
+{
+	const TCHAR* DefaultThemePath = TEXT("/RammsUI/UI/UI_DarkTheme.UI_DarkTheme");
+}
+
 URammsControlHUDSettings::URammsControlHUDSettings()
 {
 	CategoryName = TEXT("Plugins");
@@ -23,7 +28,7 @@ URammsControlHUDSettings::URammsControlHUDSettings()
 	// widgets' icon characters (arrows, minus sign, reset) need. The
 	// code-built CreateDefaultDarkTheme uses bare FCoreStyle fonts, which
 	// render those as missing-glyph boxes.
-	Style = TSoftObjectPtr<URammsUIStyle>(FSoftObjectPath(TEXT("/RammsUI/UI/UI_DarkTheme.UI_DarkTheme")));
+	Style = TSoftObjectPtr<URammsUIStyle>(FSoftObjectPath(DefaultThemePath));
 
 	// Sim look defaults. Group names are the ones RammsCore's contributors use.
 	const auto Tab = [this](const TCHAR* Name, std::initializer_list<const TCHAR*> Groups) {
@@ -107,10 +112,18 @@ URammsControlHUDSubsystem* URammsControlHUDSubsystem::Get(const UObject* WorldCo
 void URammsControlHUDSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
 	Super::Initialize(Collection);
+#if WITH_EDITOR
+	StyleEditedHandle = URammsUIStyle::OnStyleEdited.AddUObject(this, &URammsControlHUDSubsystem::HandleStyleEdited);
+#endif
 }
 
 void URammsControlHUDSubsystem::Deinitialize()
 {
+#if WITH_EDITOR
+	URammsUIStyle::OnStyleEdited.Remove(StyleEditedHandle);
+	FTSTicker::RemoveTicker(RebuildTicker);
+	RebuildTicker.Reset();
+#endif
 	DestroyHUD();
 	if (UWorld* World = SubscribedWorld.Get())
 	{
@@ -196,7 +209,13 @@ bool URammsControlHUDSubsystem::SpawnHUD()
 	{
 		return false;
 	}
-	URammsUIStyle* Style = Settings ? Settings->Style.LoadSynchronous() : nullptr;
+	URammsUIStyle* Style = StyleOverride ? StyleOverride.Get() : (Settings ? Settings->Style.LoadSynchronous() : nullptr);
+	if (!Style && !StyleOverride && Settings && !Settings->Style.IsNull())
+	{
+		// The project's theme is gone (not cooked, moved): the plugin's, whose fonts carry the HUD's glyphs.
+		UE_LOG(LogTemp, Warning, TEXT("[RammsControlHUD] theme %s did not load; using %s"), *Settings->Style.ToString(), DefaultThemePath);
+		Style = LoadObject<URammsUIStyle>(nullptr, DefaultThemePath);
+	}
 	if (!Style)
 	{
 		if (URammsUISubsystem* UI = Controller->GetWorld()->GetSubsystem<URammsUISubsystem>())
@@ -208,6 +227,7 @@ bool URammsControlHUDSubsystem::SpawnHUD()
 	{
 		Style = URammsUIStyle::CreateDefaultDarkTheme();
 	}
+	BuiltFrom = Style;
 	if (Settings && Settings->Look == ERammsHudLook::Sim && !Style->IsSimLook())
 	{
 		// The sim theme's tokens over this theme's fonts (their glyph fallbacks are why the theme is an
@@ -265,6 +285,11 @@ bool URammsControlHUDSubsystem::SpawnHUD()
 	// (game-only input mode, hidden cursor), and the engine's virtual joystick
 	// (DefaultTouchInterface, shown whenever the mouse fakes touch in PIE)
 	// sits above every widget and swallows presses.
+	// Built again for a theme: the player's input is as the first build left it (and a held joystick lets go).
+	if (bRebuilding)
+	{
+		return true;
+	}
 	if (!Settings || Settings->bReplaceEngineTouchInterface)
 	{
 		Controller->ActivateTouchInterface(nullptr);
@@ -292,6 +317,53 @@ void URammsControlHUDSubsystem::HandleThemeChanged(URammsUIStyle* NewStyle)
 		SpawnHUD();
 	}
 }
+
+void URammsControlHUDSubsystem::SetStyleOverride(URammsUIStyle* Override)
+{
+	if (Override == StyleOverride)
+	{
+		return;
+	}
+	StyleOverride = Override;
+	if (Host)
+	{
+		Rebuild();
+	}
+}
+
+void URammsControlHUDSubsystem::Rebuild()
+{
+	const FName		  Tab = SurfacePanel ? SurfacePanel->GetPickedTab() : NAME_None;
+	TGuardValue<bool> Rebuilding(bRebuilding, true);
+	if (SpawnHUD() && SurfacePanel && !Tab.IsNone())
+	{
+		SurfacePanel->SelectTab(Tab); // kept until the new panel builds its tabs
+	}
+}
+
+#if WITH_EDITOR
+void URammsControlHUDSubsystem::HandleStyleEdited(URammsUIStyle* Edited)
+{
+	// While an override is on, whoever set it shows the edits through it.
+	if (!Host || !Edited || StyleOverride || (Edited != BuiltFrom.Get() && Edited != Host->Style) || RebuildTicker.IsValid())
+	{
+		return;
+	}
+	TWeakObjectPtr<URammsControlHUDSubsystem> WeakThis(this);
+	RebuildTicker = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([WeakThis](float) {
+		if (URammsControlHUDSubsystem* Self = WeakThis.Get())
+		{
+			Self->RebuildTicker.Reset();
+			if (Self->Host)
+			{
+				Self->Rebuild();
+			}
+		}
+		return false; // once
+	}),
+		0.1f);
+}
+#endif
 
 void URammsControlHUDSubsystem::DestroyHUD()
 {

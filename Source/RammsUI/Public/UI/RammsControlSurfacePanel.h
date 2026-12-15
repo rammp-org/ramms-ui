@@ -129,6 +129,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Control Surface")
 	FName GetSelectedTab() const { return bBuiltSim ? ShownTab : NAME_None; }
 
+	/** The tab last picked, which the panel shows again whenever the robot has it (it may not, now). */
+	FName GetPickedTab() const { return SelectedTab; }
+
 	/** The tabs, in order (empty in the Classic look). */
 	UFUNCTION(BlueprintPure, Category = "Control Surface")
 	TArray<FName> GetTabNames() const;

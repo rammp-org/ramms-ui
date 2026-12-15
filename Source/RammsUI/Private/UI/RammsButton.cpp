@@ -423,8 +423,8 @@ void URammsButton::UpdateVisualState()
 		switch (CurrentState)
 		{
 			case ERammsButtonState::Hovered:
-				BgColor = bTinted ? GhostHoverColor : FLinearColor(Text.R, Text.G, Text.B, 0.14f);
-				TextColor = bTinted ? FLinearColor::White : Text;
+				BgColor = bTinted ? GhostHoverColor : FLinearColor(Text.R, Text.G, Text.B, Style ? Style->Hud.GhostHoverOpacity : 0.14f);
+				TextColor = bTinted ? (Style ? Style->Hud.TextOnFill : FLinearColor::White) : Text;
 				break;
 
 			case ERammsButtonState::Pressed:
@@ -435,9 +435,9 @@ void URammsButton::UpdateVisualState()
 				}
 				else
 				{
-					BgColor = FLinearColor(Text.R, Text.G, Text.B, 0.24f);
+					BgColor = FLinearColor(Text.R, Text.G, Text.B, Style ? Style->Hud.GhostPressedOpacity : 0.24f);
 				}
-				TextColor = bTinted ? FLinearColor::White : Text;
+				TextColor = bTinted ? (Style ? Style->Hud.TextOnFill : FLinearColor::White) : Text;
 				break;
 
 			case ERammsButtonState::Disabled:
@@ -468,11 +468,11 @@ void URammsButton::UpdateVisualState()
 		{
 			if (CurrentState == ERammsButtonState::Hovered)
 			{
-				BgColor = bFilled ? URammsUIStyle::Darken(BaseColor, 0.12f) : URammsUIStyle::Lighten(BaseColor, 0.08f);
+				BgColor = bFilled ? URammsUIStyle::Darken(BaseColor, Style->Hud.HoverDarken) : URammsUIStyle::Lighten(BaseColor, Style->Hud.HoverLighten);
 			}
 			else if (CurrentState == ERammsButtonState::Pressed)
 			{
-				BgColor = URammsUIStyle::Darken(BaseColor, 0.25f);
+				BgColor = URammsUIStyle::Darken(BaseColor, Style->Hud.PressedDarken);
 			}
 		}
 		// An outline lighter than the border colour, which is a hairline against the button's own surface.
@@ -495,11 +495,11 @@ void URammsButton::UpdateVisualState()
 		}
 		else if (bFilled)
 		{
-			TextColor = FLinearColor::White;
+			TextColor = Style->Hud.TextOnFill;
 		}
 		else if (Variant == ERammsButtonVariant::Warning || Variant == ERammsButtonVariant::Success)
 		{
-			TextColor = FLinearColor(0.02f, 0.02f, 0.02f, 1.0f); // amber and green are light: dark text on them
+			TextColor = Style->Hud.TextOnLight; // amber and green are light: dark text on them
 		}
 	}
 

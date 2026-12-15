@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Containers/Ticker.h"
 #include "Subsystems/LocalPlayerSubsystem.h"
 #include "RammsControlHUDSubsystem.generated.h"
 
@@ -59,6 +60,15 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Ramms|HUD")
 	URammsSurfaceJoystick* GetJoystick() const { return Joystick; }
 
+	/** Draw the HUD in Override instead of its own theme, until it is cleared (null), and build it again now.
+	 *  The editor's theme tools use it to point out where a value shows (a copy with that value made loud).
+	 *  A theme of the Classic look gets the Sim look over it, as the settings' own does. */
+	UFUNCTION(BlueprintCallable, Category = "Ramms|HUD")
+	void SetStyleOverride(URammsUIStyle* Override);
+
+	UFUNCTION(BlueprintPure, Category = "Ramms|HUD")
+	URammsUIStyle* GetStyleOverride() const { return StyleOverride; }
+
 private:
 	UFUNCTION()
 	void OnRegistryChanged(UObject* Provider, bool bRegistered);
@@ -68,6 +78,19 @@ private:
 
 	void TrySpawn();
 
+	/** Build the HUD again on the tab last picked. It is a new HUD: floating panels come back from their saved
+	 *  places, groups and a held joystick start afresh. */
+	void Rebuild();
+
+#if WITH_EDITOR
+	/** A theme was edited in the editor: the HUD built from it is built again, at most ten times a second,
+	 *  so a value dragged in the theme's details panel shows on the HUD as it moves. */
+	void HandleStyleEdited(URammsUIStyle* Edited);
+
+	FDelegateHandle			   StyleEditedHandle;
+	FTSTicker::FDelegateHandle RebuildTicker;
+#endif
+
 	UPROPERTY(Transient)
 	TObjectPtr<URammsLayoutHost> Host;
 	UPROPERTY(Transient)
@@ -76,7 +99,14 @@ private:
 	TObjectPtr<URammsSurfaceJoystick> Joystick;
 	UPROPERTY(Transient)
 	TObjectPtr<URammsCameraCapturePanel> CameraCapturePanel;
+	UPROPERTY(Transient)
+	TObjectPtr<URammsUIStyle> StyleOverride;
 
 	TWeakObjectPtr<APlayerController> PC;
-	TWeakObjectPtr<UWorld>			  SubscribedWorld;
+	/** The theme the HUD was built from (the settings' Style, else the UI subsystem's theme), before any Sim
+	 *  look was derived over it. */
+	TWeakObjectPtr<URammsUIStyle> BuiltFrom;
+	/** Rebuild is building the HUD again: SpawnHUD leaves the player's input mode alone. */
+	bool				   bRebuilding = false;
+	TWeakObjectPtr<UWorld> SubscribedWorld;
 };

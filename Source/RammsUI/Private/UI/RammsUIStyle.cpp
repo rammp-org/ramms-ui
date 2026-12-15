@@ -7,11 +7,46 @@
 #include "Components/Slider.h"
 #include "Styling/SlateTypes.h"
 #include "Styling/CoreStyle.h"
+#include "UObject/Package.h"
+#if WITH_EDITOR
+	#include "AssetRegistry/AssetRegistryModule.h"
+	#include "Misc/PackageName.h"
+	#include "UObject/SavePackage.h"
+#endif
 
 #if WITH_EDITOR
-	#include "UObject/SavePackage.h"
-	#include "AssetRegistry/AssetRegistryModule.h"
+URammsUIStyle::FOnStyleEdited URammsUIStyle::OnStyleEdited;
+
+void URammsUIStyle::PostEditChangeProperty(FPropertyChangedEvent& Event)
+{
+	Super::PostEditChangeProperty(Event);
+	Changed();
+}
+
+void URammsUIStyle::PostEditUndo()
+{
+	Super::PostEditUndo();
+	Changed();
+}
 #endif
+
+void URammsUIStyle::Changing()
+{
+#if WITH_EDITOR
+	Modify(); // an undo entry, when a transaction is open
+#endif
+}
+
+void URammsUIStyle::Changed()
+{
+	MarkPackageDirty();
+#if WITH_EDITOR
+	if (!HasAnyFlags(RF_Transient | RF_ClassDefaultObject | RF_ArchetypeObject))
+	{
+		OnStyleEdited.Broadcast(this);
+	}
+#endif
+}
 
 void URammsUIStyle::ApplyRoundedBrushToBorder(UBorder* Border, const FSlateBrush& Brush)
 {
@@ -263,6 +298,7 @@ URammsUIStyle* URammsUIStyle::CreateSimTheme(const URammsUIStyle* FontSource)
 
 void URammsUIStyle::ApplySimLook()
 {
+	Changing();
 	// Written as the sRGB a person sees and picks; the palette holds linear values, which is how a "40% grey"
 	// button came out light grey under white text.
 	const auto Hex = [](const TCHAR* Code, float Alpha = 1.0f) {
@@ -327,7 +363,7 @@ void URammsUIStyle::ApplySimLook()
 		Interaction.HeaderButtonFont.Size = 12;
 	}
 
-	MarkPackageDirty();
+	Changed();
 }
 
 URammsUIStyle* URammsUIStyle::CreateDefaultLightTheme()
@@ -366,6 +402,13 @@ URammsUIStyle* URammsUIStyle::CreateDefaultLightTheme()
 
 void URammsUIStyle::ResetToDarkDefaults()
 {
+	Changing();
+	SetDarkDefaults();
+	Changed();
+}
+
+void URammsUIStyle::SetDarkDefaults()
+{
 	// Reset all fields to dark defaults (struct default constructors are dark)
 	StyleName = TEXT("Dark");
 	HudLook = ERammsHudLook::Classic;
@@ -378,20 +421,20 @@ void URammsUIStyle::ResetToDarkDefaults()
 	CheckBox = FRammsCheckBoxStyle();
 	ColorPicker = FRammsColorPickerStyle();
 	Interaction = FRammsInteractionStyle();
+	Hud = FRammsHudStyle();
 	FadeInCurve = FRammsAnimationCurve();
 	FadeOutCurve = FRammsAnimationCurve();
 	SlideCurve = FRammsAnimationCurve();
 	ScaleCurve = FRammsAnimationCurve();
 	ExpandCollapseCurve.Duration = 0.4f;
 	ExpandCollapseCurve.Easing = ERammsUIEasing::EaseInOut;
-
-	MarkPackageDirty();
 }
 
 void URammsUIStyle::ResetToLightDefaults()
 {
-	// Start from dark defaults then apply light overrides (same logic as CreateDefaultLightTheme)
-	ResetToDarkDefaults();
+	// Start from dark defaults then apply light overrides (same logic as CreateDefaultLightTheme); told once, at the end.
+	Changing();
+	SetDarkDefaults();
 
 	StyleName = TEXT("Light");
 	Colors = MakeLightPalette();
@@ -417,13 +460,14 @@ void URammsUIStyle::ResetToLightDefaults()
 	ColorPicker.ThumbOutlineColor = FLinearColor(1.0f, 1.0f, 1.0f, 0.8f);
 	ColorPicker.SwatchBorderColor = FLinearColor(0.7f, 0.7f, 0.7f, 1.0f);
 
-	MarkPackageDirty();
+	Changed();
 }
 
 void URammsUIStyle::CopyFrom(const URammsUIStyle* Source)
 {
 	if (!Source)
 		return;
+	Changing();
 
 	StyleName = Source->StyleName;
 	HudLook = Source->HudLook;
@@ -436,13 +480,14 @@ void URammsUIStyle::CopyFrom(const URammsUIStyle* Source)
 	CheckBox = Source->CheckBox;
 	ColorPicker = Source->ColorPicker;
 	Interaction = Source->Interaction;
+	Hud = Source->Hud;
 	FadeInCurve = Source->FadeInCurve;
 	FadeOutCurve = Source->FadeOutCurve;
 	SlideCurve = Source->SlideCurve;
 	ScaleCurve = Source->ScaleCurve;
 	ExpandCollapseCurve = Source->ExpandCollapseCurve;
 
-	MarkPackageDirty();
+	Changed();
 }
 
 #if WITH_EDITOR
