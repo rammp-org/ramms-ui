@@ -40,6 +40,18 @@ bool URammsUserSettings::UpgradeDefaults()
 		Upgrade(PointSizeCM, 2.0f, 0.75f);
 		Upgrade(bRoundPoints, true, false);
 	}
+	if (DefaultsVersion < 2)
+	{
+		// 2: the depth view reaches 6 m (15% of a real recording's depth was past 3 m), and the
+		// point cloud and splats use every depth pixel.
+		Upgrade(PGMMaxDepthCM, 300.0f, 600.0f);
+		Upgrade(PointDecimation, 2, 1);
+	}
+	if (DefaultsVersion < 3)
+	{
+		// 3: splats are "3D depth" (bLegacyDepthView off), no longer a method of their own.
+		Upgrade(ProjectionMethod, ERammsProjectionMethod::Splats, ERammsProjectionMethod::Depth3D);
+	}
 	DefaultsVersion = CurrentDefaultsVersion;
 	return bChanged;
 }
@@ -51,14 +63,15 @@ void URammsUserSettings::ResetToDefaults()
 	// config), and a fresh one would copy the loaded values from it, not the declared defaults. Keep
 	// these in step with the initializers in the header.
 	ProjectionMethod = ERammsProjectionMethod::Depth3D;
+	bLegacyDepthView = false;
 	bProjectionChosen = false;
 	PGMMaxEdgeStretchCM = 3.0f;
 	PGMMinDepthCM = 5.0f;
-	PGMMaxDepthCM = 300.0f;
+	PGMMaxDepthCM = 600.0f;
 	PGMDecimation = 1;
 	bDepthViewLighting = false;
 	PointSizeCM = 0.75f;
-	PointDecimation = 2;
+	PointDecimation = 1;
 	PointColorMode = ERammsPointColorMode::Camera;
 	bRoundPoints = false;
 	PointFadeStartCM = -1.0f;

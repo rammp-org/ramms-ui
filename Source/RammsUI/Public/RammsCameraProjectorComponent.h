@@ -6,6 +6,7 @@
 #include "Components/SceneComponent.h"
 #include "Interfaces/IRammsCameraProvider.h"
 #include "RammsPointCloudTypes.h"
+#include "Engine/TextureRenderTarget2D.h"
 #include "RammsCameraProjectorComponent.generated.h"
 
 class UDecalComponent;
@@ -205,6 +206,21 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PGM|Point Cloud", meta = (EditCondition = "bEnablePGM"))
 	TObjectPtr<UMaterialInterface> PointCloudMaterial;
 
+	/** Material for splats (ERammsDepthRenderStyle::Splats): translucent, must include
+	 *  RammsPointCloud.ush and use its splat functions (M_PointCloudSplat does). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PGM|Point Cloud", meta = (EditCondition = "bEnablePGM"))
+	TObjectPtr<UMaterialInterface> SplatMaterial;
+
+	/** Fills the depth image's gaps for points and splats (PointCloud.DepthHoldFrames,
+	 *  DepthFillRadius), drawn into a render target each depth frame (M_DepthFill does). None: no fill. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PGM|Point Cloud", meta = (EditCondition = "bEnablePGM"))
+	TObjectPtr<UMaterialInterface> DepthFillMaterial;
+
+	/** Copies a texture texel for texel into a render target ("Source", "SourceSize";
+	 *  M_TextureCopy does): how earlier splat frames keep their depth and colour. None: no history. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PGM|Point Cloud", meta = (EditCondition = "bEnablePGM"))
+	TObjectPtr<UMaterialInterface> TextureCopyMaterial;
+
 	/** How the point cloud looks. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PGM|Point Cloud", meta = (EditCondition = "bEnablePGM"))
 	FRammsPointCloudStyle PointCloud;
@@ -338,10 +354,14 @@ private:
 	void ApplyCalibrationFromDepth();
 	/** The point-cloud mesh: four vertices per point (UV0 the depth pixel's centre, UV1 the quad corner). */
 	void BuildPointGrid(int32 GridW, int32 GridH, int32 Stride, int32 DepthW, int32 DepthH);
-	bool IsPointCloud() const { return DepthRenderStyle == ERammsDepthRenderStyle::Points; }
+	/** Points or splats: both are drawn from the point grid. */
+	bool IsPointCloud() const { return DepthRenderStyle == ERammsDepthRenderStyle::Points || DepthRenderStyle == ERammsDepthRenderStyle::Splats; }
 	/** Whether the depth view is drawn on the GPU (no CPU readback): the GPU mesh, and the point cloud always. */
 	bool UsesGPUPath() const { return bGPUAccelerated || IsPointCloud(); }
-	UMaterialInterface* GetDepthViewMaterial() const { return IsPointCloud() ? PointCloudMaterial.Get() : PGMMaterial.Get(); }
+	UMaterialInterface* GetDepthViewMaterial() const
+	{
+		return DepthRenderStyle == ERammsDepthRenderStyle::Splats ? SplatMaterial.Get() : (IsPointCloud() ? PointCloudMaterial.Get() : PGMMaterial.Get());
+	}
 	void UpdatePGM_GPU();
 	void UpdatePGMMaterialParams();
 
@@ -356,6 +376,43 @@ private:
 	bool				 bProjectionEnabled = true;
 	TObjectPtr<UTexture> CurrentColorTexture;
 	TObjectPtr<UTexture> CurrentDepthTexture;
+
+	/** The depth with its gaps filled, held one frame to the next: two targets, drawn in turn. */
+	UPROPERTY(Transient)
+	TObjectPtr<UTextureRenderTarget2D> DepthFillTargets[2];
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> DepthFillInstance;
+	int32 DepthFillIndex = 0;
+
+	/** The depth texture's raw value to cm factor's first part: 65535 for uint16, else 1. */
+	float GetDepthUnnormalize() const;
+
+	/** Source with its gaps filled, or Source when filling is off or not possible. */
+	UTexture* FillDepthGaps(UTexture* Source);
+
+	/** Earlier splat frames (PointCloud.SplatHistoryFrames), a ring of SplatHistoryFrames + 1 slots:
+	 *  the newest holds a copy of the live frame and is not drawn (the depth view's mesh draws it),
+	 *  the rest are drawn where the camera was, fading with age. */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UProceduralMeshComponent>> HistoryMeshes;
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UTextureRenderTarget2D>> HistoryDepth;
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UTextureRenderTarget2D>> HistoryColor;
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UMaterialInstanceDynamic>> HistoryInstances;
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> CopyDepthInstance;
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> CopyColorInstance;
+	TArray<int32> HistoryGrid;	// the GridVersion each slot's mesh copies; 0: empty
+	int32		  HistoryHead = 0;
+	int64		  LastHistoryDepthTimestamp = 0;
+	int32		  GridVersion = 0;
+	void UpdateSplatHistory();
+	void HideSplatHistory();
+	bool CopyToTarget(UMaterialInstanceDynamic*& Copier, UTexture* Source, TObjectPtr<UTextureRenderTarget2D>& Target,
+		int32 Width, int32 Height, ETextureRenderTargetFormat Format);
 	int64				 LastColorTimestamp = 0;
 	int64				 LastDepthTimestamp = 0;
 	int64				 LastPGMTimestamp = 0;

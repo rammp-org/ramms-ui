@@ -159,4 +159,124 @@ float4 RammsPC_Color(
 	return float4(Texture2DSampleLevel(ColorTex, ColorTexSampler, ColorUV, 0).rgb, Mask);
 }
 
+// ── Splats ──────────────────────────────────────────────────────────
+//
+// The point cloud as soft splats, the live look-alike of Gaussian splatting: each depth sample is a
+// disc that fades out as a Gaussian, laid on the surface it was measured on (its two edges run to the
+// next samples right and down) and big enough to overlap its neighbours, so a surface reads as one
+// smooth, soft skin rather than dots. Drawn translucent (M_PointCloudSplat), so overlaps blend.
+//
+//   PointSplat (Vector4) — float4(overlap, stride, sharpness, followSurface (0/1)):
+//     overlap        the disc's width in sample spacings (3: each reaches 1.5 samples out)
+//     stride         the grid step in depth pixels (the point cloud's Decimation)
+//     sharpness      the Gaussian's falloff: opacity is exp(-sharpness * r^2), r 1 at the disc's edge
+//     followSurface  1 lays discs on the surface; 0 turns them to face the viewer
+//
+// Where a sample has no neighbour on the same surface (an edge, a jump in depth) or followSurface is 0,
+// its disc faces the viewer, as wide as its pixel footprint at that depth.
+
+// One edge of a sample's cell, in the depth camera's frame: from Cam to the neighbour Dir pixels away,
+// or back from the one on the other side. False when neither lies on the same surface.
+bool RammsPC_SplatEdge(int2 Texel, int2 Dir, float DepthCM, float3 Cam,
+	Texture2D DepthTex, float4 Intrinsics, float2 DepthImageSize, float4 DepthConfig, float DepthUnnorm, float Step,
+	out float3 Edge)
+{
+	Edge = float3(0, 0, 0);
+	int2 MaxTexel = int2(DepthImageSize) - 1;
+	// The same limit as the mesh's triangles across a jump, per sample spacing.
+	float Limit = (0.06 * DepthCM + 2.0) * Step;
+	for (int Side = 0; Side < 2; ++Side)
+	{
+		float Sign = Side == 0 ? 1.0 : -1.0;
+		int2 N = Texel + Dir * (Side == 0 ? 1 : -1);
+		if (any(N < int2(0, 0)) || any(N > MaxTexel))
+		{
+			continue;
+		}
+		float NCM = RammsPGM_LoadDepthCM(DepthTex, N, DepthUnnorm, DepthConfig.x);
+		if (!RammsPGM_IsValidDepth(NCM, DepthConfig) || abs(NCM - DepthCM) > Limit)
+		{
+			continue;
+		}
+		Edge = Sign * (RammsPGM_Deproject(float2(N), NCM, Intrinsics) - Cam);
+		return true;
+	}
+	return false;
+}
+
+float3 RammsPC_SplatWorldPositionOffset(
+	float2 UV, float2 Corner,
+	Texture2D DepthTex, float4 Intrinsics, float2 DepthImageSize, float4 DepthConfig, float DepthUnnorm,
+	float3 LocalX, float3 LocalY, float3 LocalZ,
+	float3 ViewRight, float3 ViewUp, float3 ToViewer,
+	float2 TanHalfFOV, float2 ViewSize, float4 PointSize, float4 PointDistance, float4 Splat)
+{
+	float2 PixelXY;
+	float DepthCM = RammsPC_DepthAt(UV, DepthTex, DepthImageSize, DepthConfig, DepthUnnorm, PixelXY);
+	if (DepthCM < 0.0)
+	{
+		return asfloat(0x7FC00000).xxx;
+	}
+	float3 Cam = RammsPGM_Deproject(PixelXY, DepthCM, Intrinsics);
+	float3 Centre = Cam.x * LocalX + Cam.y * LocalY + Cam.z * LocalZ;
+	float FromCamera = length(Cam);
+
+	float Keep = 1.0;
+	if (PointDistance.y > PointDistance.x)
+	{
+		Keep = 1.0 - saturate((FromCamera - PointDistance.x) / (PointDistance.y - PointDistance.x));
+		if (Keep <= RammsPC_Hash(PixelXY))
+		{
+			return asfloat(0x7FC00000).xxx;
+		}
+	}
+
+	float Overlap = max(Splat.x, 0.5);
+	float Step = max(round(Splat.y), 1.0);
+	float Distance = max(length(Centre - ToViewer), 1.0);
+	float CMPerPixel = 2.0 * Distance * max(TanHalfFOV.y, 1e-4) / max(ViewSize.y, 1.0);
+	// Never under MinPixels wide on screen, so far splats do not fall between pixels.
+	float MinHalf = 0.5 * PointSize.y * CMPerPixel;
+	float Half = 0.5 * Overlap;
+
+	// The sample's footprint on the image plane at its depth.
+	float Footprint = DepthCM * Step / max(Intrinsics.x, 1e-3);
+
+	float3 EdgeU, EdgeV;
+	int2 Texel = int2(PixelXY);
+	if (Splat.w > 0.5
+		&& RammsPC_SplatEdge(Texel, int2(int(Step), 0), DepthCM, Cam, DepthTex, Intrinsics, DepthImageSize, DepthConfig, DepthUnnorm, Step, EdgeU)
+		&& RammsPC_SplatEdge(Texel, int2(0, int(Step)), DepthCM, Cam, DepthTex, Intrinsics, DepthImageSize, DepthConfig, DepthUnnorm, Step, EdgeV))
+	{
+		float3 U = EdgeU.x * LocalX + EdgeU.y * LocalY + EdgeU.z * LocalZ;
+		float3 V = EdgeV.x * LocalX + EdgeV.y * LocalY + EdgeV.z * LocalZ;
+		// A surface seen edge-on stretches its edges along the view ray: cap them, so it does not streak.
+		float MaxEdge = 2.0 * Footprint;
+		U *= min(1.0, MaxEdge / max(length(U), 1e-3));
+		V *= min(1.0, MaxEdge / max(length(V), 1e-3));
+		U *= max(Half, MinHalf / max(length(U), 1e-3));
+		V *= max(Half, MinHalf / max(length(V), 1e-3));
+		return Centre + Corner.x * U + Corner.y * V;
+	}
+
+	// No surface to lie on: face the viewer, the sample's footprint wide.
+	float HalfSize = max(Half * Footprint, MinHalf);
+	return Centre + (Corner.x * normalize(ViewRight) + Corner.y * normalize(ViewUp)) * HalfSize;
+}
+
+// float4(colour, opacity): the point cloud's colour, with a Gaussian opacity over the disc.
+float4 RammsPC_SplatColor(
+	float2 UV, float2 Corner, float WorldZ,
+	Texture2D DepthTex, Texture2D ColorTex, SamplerState ColorTexSampler,
+	float4 Intrinsics, float4 ImageSize, float4 DepthConfig, float DepthUnnorm,
+	float4 Parallax, float4 ColorIntrinsics,
+	float4 PointSize, float4 SolidColor, float4 ColorRange, float4 Splat)
+{
+	float4 Square = float4(PointSize.x, PointSize.y, 0.0, PointSize.w);
+	float4 C = RammsPC_Color(UV, Corner, WorldZ, DepthTex, ColorTex, ColorTexSampler, Intrinsics, ImageSize, DepthConfig,
+		DepthUnnorm, Parallax, ColorIntrinsics, Square, SolidColor, ColorRange);
+	float Alpha = exp(-max(Splat.z, 0.1) * dot(Corner, Corner));
+	return float4(C.rgb, Alpha > 0.01 ? Alpha : 0.0);
+}
+
 #endif // RAMMS_POINT_CLOUD_USH

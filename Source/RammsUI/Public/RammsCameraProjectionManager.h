@@ -137,6 +137,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Projection|PGM|Point Cloud")
 	TObjectPtr<UMaterialInterface> PointCloudMaterial;
 
+	/** Material for splats: translucent, from RammsPointCloud.ush's splat functions. Defaults to M_PointCloudSplat. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Projection|PGM|Point Cloud")
+	TObjectPtr<UMaterialInterface> SplatMaterial;
+
 	/** How the point cloud looks. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Projection|PGM|Point Cloud")
 	FRammsPointCloudStyle PointCloud;

@@ -29,6 +29,9 @@ enum class ERammsProjectionMethod : uint8
 	 *  mesh, so nothing is stretched across a jump in depth. Switched on with the 3DProjectionEnabled
 	 *  event, as 3D depth is, after the projection managers are set to draw points. */
 	PointCloud UMETA(DisplayName = "Point cloud"),
+	/** Kept so older settings still load: "3D depth" with bLegacyDepthView off is the splats now,
+	 *  and a saved Splats becomes that (UpgradeDefaults). Not offered in the panel. */
+	Splats UMETA(DisplayName = "Splats"),
 };
 
 /** How the camera overlay shows its image. */
@@ -95,6 +98,14 @@ public:
 	ERammsProjectionMethod ProjectionMethod = ERammsProjectionMethod::Depth3D;
 
 	/**
+	 * How "3D depth" is drawn. Off (the default): splats, soft discs laid on each surface, with the
+	 * camera's gaps filled and the last frames kept in the world. On: the legacy depth mesh, one
+	 * triangle mesh stretched over the depth image.
+	 */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Projection")
+	bool bLegacyDepthView = false;
+
+	/**
 	 * Whether the operator has picked a projection method. Until they have, nothing is sent at start
 	 * and the level keeps the method it starts with; the panel shows whichever is in use.
 	 */
@@ -120,7 +131,7 @@ public:
 
 	/** Depth farther than this (cm) is ignored by the 3D depth mesh. */
 	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Projection", meta = (Units = "cm"))
-	float PGMMaxDepthCM = 300.0f;
+	float PGMMaxDepthCM = 600.0f;
 
 	/**
 	 * The 3D depth mesh's detail: 1 a vertex on every depth pixel, 2 on every second in each
@@ -148,7 +159,7 @@ public:
 
 	/** Which depth pixels get a point: 1 every one, 2 every second in each direction, and so on. */
 	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Point Cloud", meta = (ClampMin = "1", ClampMax = "4"))
-	int32 PointDecimation = 2;
+	int32 PointDecimation = 1;
 
 	/** What colours the points. */
 	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Settings|Point Cloud")
@@ -376,7 +387,7 @@ public:
 	int32 DefaultsVersion = 0;
 
 	/** The current defaults' version (DefaultsVersion). */
-	static constexpr int32 CurrentDefaultsVersion = 1;
+	static constexpr int32 CurrentDefaultsVersion = 3;
 
 	/** Values still at an older version's default to the current one; true if any changed (not saved). */
 	bool UpgradeDefaults();

@@ -377,9 +377,15 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<URammsSettingsSlider> PointFadeLengthControl;
 
-	/** The point cloud rows and their dividers, shown only for "Point cloud". */
+	/** The point cloud rows and their dividers, shown for "Point cloud" and the splats. */
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UWidget>> PointRows;
+
+	/** "Legacy depth view", shown only for "3D depth". */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UWidget>> DepthStyleRows;
+	UPROPERTY(Transient)
+	TObjectPtr<URammsSettingsSwitch> LegacyDepthControl;
 
 	UPROPERTY(Transient)
 	TObjectPtr<URammsSettingsSwitch> ZoomButtonControl;

@@ -17,6 +17,10 @@ enum class ERammsDepthRenderStyle : uint8
 	/** One small point per sampled depth pixel, facing the viewer. Nothing is stretched across a
 	 *  jump in depth, so there is no edge limit; the gaps between points show instead. */
 	Points UMETA(DisplayName = "Point cloud"),
+	/** The point cloud as soft splats, a live look-alike of Gaussian splatting: each sample a
+	 *  Gaussian disc laid on the surface it was measured on, wide enough to overlap its neighbours,
+	 *  drawn translucent so a surface reads as one soft skin. The point cloud's style applies. */
+	Splats UMETA(DisplayName = "Splats"),
 };
 
 /** What colours a point cloud's points. */
@@ -79,6 +83,42 @@ struct RAMMSUI_API FRammsPointCloudStyle
 	/** The distance from the depth camera at which a point is SizeCM wide, whatever DistanceScale is. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Point Cloud", meta = (ClampMin = "1.0", Units = "cm"))
 	float ReferenceDistanceCM = 100.0f;
+
+	/** Splats: each disc's width in sample spacings. 1 just touches its neighbours; 3 reaches 1.5
+	 *  samples out, so overlapping discs blend into one surface. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Point Cloud|Splats", meta = (ClampMin = "0.5", UIMin = "1", UIMax = "6"))
+	float SplatOverlap = 4.0f;
+
+	/** Splats: how fast a disc fades from its centre: opacity exp(-Sharpness * r^2), r 1 at its rim.
+	 *  Higher is a smaller, harder core; lower is softer and more see-through. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Point Cloud|Splats", meta = (ClampMin = "0.1", UIMin = "1", UIMax = "10"))
+	float SplatSharpness = 2.5f;
+
+	/** Splats: lay each disc on the surface (from its neighbouring samples), so a floor or wall is a
+	 *  continuous skin seen from any side. Off: every disc faces the viewer. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Point Cloud|Splats")
+	bool bSplatsFollowSurface = true;
+
+	/** Gaps: how many depth frames a pixel keeps its last reading after the camera loses it, so
+	 *  holes that flicker on and off stay filled. 0: no hold. Points and splats only. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Point Cloud|Gaps", meta = (ClampMin = "0", UIMax = "10"))
+	int32 DepthHoldFrames = 3;
+
+	/** Gaps: fill a pixel with no reading from its neighbours this many pixels around, where they
+	 *  agree on one surface (not across an object's edge). 0: no fill. Points and splats only. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Point Cloud|Gaps", meta = (ClampMin = "0", ClampMax = "3"))
+	int32 DepthFillRadius = 2;
+
+	/** Splats: how many earlier depth frames stay drawn, fixed where they were in the world and
+	 *  fading with age, under the live one: the gaps one frame leaves, the frames before often
+	 *  fill. Moving things leave a short fading trail. 0: the live frame only. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Point Cloud|Splats", meta = (ClampMin = "0", ClampMax = "4"))
+	int32 SplatHistoryFrames = 2;
+
+	/** Splats: the opacity of the newest earlier frame (1 as the live one); older ones fade in
+	 *  even steps towards 0. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Point Cloud|Splats", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float SplatHistoryOpacity = 0.6f;
 
 	/** The colour for ERammsPointColorMode::Solid. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Point Cloud")

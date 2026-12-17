@@ -343,6 +343,7 @@ void URammsSettingsPanel::BuildContent(UVerticalBox* Sections)
 		UVerticalBox* Control = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 		ProjectionControl = WidgetTree->ConstructWidget<URammsSettingsSegmented>(URammsSettingsSegmented::StaticClass());
 		// In ERammsProjectionMethod's order: an option's index is its method.
+		// (Splats, the last, is "3D depth" now: not offered.)
 		ProjectionControl->SetOptions({ LOCTEXT("Proj3D", "3D depth"), LOCTEXT("ProjEllipsoid", "Ellipsoid"), LOCTEXT("ProjPlane", "Plane"), LOCTEXT("ProjPoints", "Point cloud") });
 		ProjectionControl->OnSelectionChanged.AddWeakLambda(this, [this](int32 Index) {
 			if (URammsSettingsSubsystem* Settings = URammsSettingsSubsystem::Get(this))
@@ -359,6 +360,19 @@ void URammsSettingsPanel::BuildContent(UVerticalBox* Sections)
 		}
 		AddRow(Section, LOCTEXT("ProjectionTitle", "Projection method"),
 			LOCTEXT("ProjectionDesc", "How the camera images are drawn into the 3D scene."), Control, true);
+
+		LegacyDepthControl = WidgetTree->ConstructWidget<URammsSettingsSwitch>(URammsSettingsSwitch::StaticClass());
+		LegacyDepthControl->OnChanged.AddWeakLambda(this, [this](bool bOn) {
+			if (URammsSettingsSubsystem* Settings = URammsSettingsSubsystem::Get(this))
+			{
+				Settings->SetLegacyDepthView(bOn);
+			}
+			UpdatePGMRows();
+			UpdateProjectionHint();
+		});
+		DepthStyleRows.Append(AddRow(Section, LOCTEXT("LegacyDepthTitle", "Legacy depth view"),
+			LOCTEXT("LegacyDepthDesc", "On: the original depth mesh, one surface stretched over the depth image. Off: splats, soft discs on each surface with the camera's gaps filled."),
+			LegacyDepthControl, false));
 
 		// The surfaces' shapes: the ellipsoid's top only for "Ellipsoid", the plane's size only for
 		// "Plane" (UpdatePGMRows).
@@ -1224,7 +1238,11 @@ void URammsSettingsPanel::SyncFromSettings(bool bInstant)
 		// The method in use, which until the operator picks one is the level's own.
 		const URammsSettingsSubsystem* Subsystem = URammsSettingsSubsystem::Get(this);
 		const ERammsProjectionMethod   Method = Subsystem ? Subsystem->GetProjectionInUse() : Settings->ProjectionMethod;
-		ProjectionControl->SetSelectedIndex(static_cast<int32>(Method));
+		ProjectionControl->SetSelectedIndex(static_cast<int32>(Method == ERammsProjectionMethod::Splats ? ERammsProjectionMethod::Depth3D : Method));
+	}
+	if (LegacyDepthControl)
+	{
+		LegacyDepthControl->SetIsOn(Settings->bLegacyDepthView, bInstant);
 	}
 	UpdateProjectionHint();
 	if (HoldControl)
@@ -1397,8 +1415,10 @@ void URammsSettingsPanel::SyncFromSettings(bool bInstant)
 void URammsSettingsPanel::UpdatePGMRows()
 {
 	const ERammsProjectionMethod Method = ProjectionControl ? static_cast<ERammsProjectionMethod>(ProjectionControl->GetSelectedIndex()) : ERammsProjectionMethod::Plane;
-	const bool					 bMesh = Method == ERammsProjectionMethod::Depth3D;
-	const bool					 bPoints = Method == ERammsProjectionMethod::PointCloud;
+	const bool					 b3D = Method == ERammsProjectionMethod::Depth3D || Method == ERammsProjectionMethod::Splats;
+	const bool					 bLegacy = URammsUserSettings::Get()->bLegacyDepthView;
+	const bool					 bMesh = b3D && bLegacy;
+	const bool					 bPoints = Method == ERammsProjectionMethod::PointCloud || (b3D && !bLegacy);
 	auto Show = [](const TArray<TObjectPtr<UWidget>>& Rows, bool bShow) {
 		for (UWidget* Row : Rows)
 		{
@@ -1414,6 +1434,7 @@ void URammsSettingsPanel::UpdatePGMRows()
 	Show(PointRows, bPoints);
 	Show(EllipsoidRows, Method == ERammsProjectionMethod::Ellipsoid);
 	Show(PlaneRows, Method == ERammsProjectionMethod::Plane);
+	Show(DepthStyleRows, b3D);
 }
 
 void URammsSettingsPanel::UpdateTurntableRows()
@@ -1507,7 +1528,9 @@ void URammsSettingsPanel::UpdateProjectionHint()
 	switch (static_cast<ERammsProjectionMethod>(ProjectionControl->GetSelectedIndex()))
 	{
 		case ERammsProjectionMethod::Depth3D:
-			ProjectionHint->SetText(LOCTEXT("Hint3D", "The depth camera's 3D reconstruction: images land on the shapes the robot measured."));
+			ProjectionHint->SetText(URammsUserSettings::Get()->bLegacyDepthView
+				? LOCTEXT("Hint3D", "The depth camera's 3D reconstruction: images land on the shapes the robot measured.")
+				: LOCTEXT("Hint3DSplats", "What the depth camera measured, as soft splats laid on each surface: the camera's gaps filled, and the last frames kept a moment, like Gaussian splatting live."));
 			break;
 		case ERammsProjectionMethod::Ellipsoid:
 			ProjectionHint->SetText(LOCTEXT("HintEllipsoid", "Flat images projected onto a dome around the robot."));
@@ -1517,6 +1540,9 @@ void URammsSettingsPanel::UpdateProjectionHint()
 			break;
 		case ERammsProjectionMethod::PointCloud:
 			ProjectionHint->SetText(LOCTEXT("HintPoints", "What the depth camera measured, as points: nothing is stretched across gaps, and the colour can show the camera image, distance or height."));
+			break;
+		case ERammsProjectionMethod::Splats:
+			ProjectionHint->SetText(LOCTEXT("HintSplats", "What the depth camera measured, as soft overlapping splats laid on each surface: a smooth, live look, like Gaussian splatting."));
 			break;
 		default:
 			ProjectionHint->SetText(FText::GetEmpty());

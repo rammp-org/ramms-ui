@@ -8,6 +8,8 @@
 #include "Engine/TextureRenderTarget2D.h"
 #include "RHI.h"
 #include "UObject/ConstructorHelpers.h"
+#include "Kismet/KismetRenderingLibrary.h"
+#include "HAL/IConsoleManager.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogRammsPGM, Log, All);
 
@@ -33,6 +35,21 @@ URammsCameraProjectorComponent::URammsCameraProjectorComponent()
 	if (DefaultPointCloud.Succeeded())
 	{
 		PointCloudMaterial = DefaultPointCloud.Object;
+	}
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> DefaultSplats(TEXT("/RammsUI/Materials/M_PointCloudSplat.M_PointCloudSplat"));
+	if (DefaultSplats.Succeeded())
+	{
+		SplatMaterial = DefaultSplats.Object;
+	}
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> DefaultTextureCopy(TEXT("/RammsUI/Materials/M_TextureCopy.M_TextureCopy"));
+	if (DefaultTextureCopy.Succeeded())
+	{
+		TextureCopyMaterial = DefaultTextureCopy.Object;
+	}
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> DefaultDepthFill(TEXT("/RammsUI/Materials/M_DepthFill.M_DepthFill"));
+	if (DefaultDepthFill.Succeeded())
+	{
+		DepthFillMaterial = DefaultDepthFill.Object;
 	}
 	// ProcMeshComponent is created lazily in EnsurePGMCreated() because
 	// this component is often instantiated via NewObject (not SpawnActor),
@@ -489,6 +506,7 @@ void URammsCameraProjectorComponent::BuildPointGrid(int32 GridW, int32 GridH, in
 
 	ProcMeshComponent->ClearAllMeshSections();
 	ProcMeshComponent->CreateMeshSection_LinearColor(0, Vertices, Triangles, Normals, UV0, UV1, NoUVs, NoUVs, NoColors, NoTangents, false);
+	++GridVersion;
 
 	LastGridDepthW = GridW;
 	LastGridDepthH = GridH;
@@ -551,15 +569,7 @@ void URammsCameraProjectorComponent::UpdatePGMMaterialParams()
 	// Multiply by 65535 to recover the raw integer value before applying DepthScaleToCM.
 	// Use DetectedDepthFormat (set from stream info) as the primary source;
 	// fall back to DepthPixelFormat (set when raw data is provided).
-	float DepthUnnormalize = 1.0f;
-	if (DetectedDepthFormat == ERammsDepthFormat::Uint16MM)
-	{
-		DepthUnnormalize = 65535.0f;
-	}
-	else if (DepthPixelFormat == PF_G16)
-	{
-		DepthUnnormalize = 65535.0f;
-	}
+	const float DepthUnnormalize = GetDepthUnnormalize();
 	PGMMaterialInstance->SetScalarParameterValue(
 		FName("PGMDepthUnnormalize"), DepthUnnormalize);
 
@@ -593,6 +603,10 @@ void URammsCameraProjectorComponent::UpdatePGMMaterialParams()
 
 	// Grid step: the UV distance between neighbouring grid vertices, Stride pixels.
 	const int32 Stride = FMath::Max(1, IsPointCloud() ? PointCloud.Decimation : Decimation);
+	// Splats: overlap, the grid step in pixels (each disc reaches to its neighbours), sharpness, on the surface.
+	PGMMaterialInstance->SetVectorParameterValue(FName("PointSplat"),
+		FLinearColor(FMath::Max(0.5f, PointCloud.SplatOverlap), static_cast<float>(Stride), FMath::Max(0.1f, PointCloud.SplatSharpness),
+			PointCloud.bSplatsFollowSurface ? 1.0f : 0.0f));
 	if (DepthFrameWidth > 0 && DepthFrameHeight > 0)
 	{
 		PGMMaterialInstance->SetVectorParameterValue(
@@ -608,6 +622,7 @@ void URammsCameraProjectorComponent::UpdatePGM_GPU()
 {
 	if (!bEnablePGM)
 	{
+		HideSplatHistory();
 		if (ProcMeshComponent)
 			ProcMeshComponent->SetVisibility(false);
 		return;
@@ -625,7 +640,7 @@ void URammsCameraProjectorComponent::UpdatePGM_GPU()
 	if (!ViewMaterial)
 	{
 		UE_LOG(LogRammsPGM, Warning, TEXT("UpdatePGM_GPU: %s is not set — assign your WPO material"),
-			IsPointCloud() ? TEXT("PointCloudMaterial") : TEXT("PGMMaterial"));
+			DepthRenderStyle == ERammsDepthRenderStyle::Splats ? TEXT("SplatMaterial") : (IsPointCloud() ? TEXT("PointCloudMaterial") : TEXT("PGMMaterial")));
 		return;
 	}
 
@@ -732,6 +747,7 @@ void URammsCameraProjectorComponent::UpdatePGM_GPU()
 
 	// Push per-frame parameters (textures + intrinsics)
 	UpdatePGMMaterialParams();
+	UpdateSplatHistory();
 
 	ProcMeshComponent->SetVisibility(bProjectionEnabled && bEnablePGM);
 
@@ -1179,9 +1195,204 @@ void URammsCameraProjectorComponent::SetDepthTexture(UTexture* Texture, int64 Ti
 			DepthFrameWidth = RT->SizeX;
 			DepthFrameHeight = RT->SizeY;
 		}
+		CurrentDepthTexture = FillDepthGaps(Texture);
 	}
 
 	MaybeUpdatePGM();
+}
+
+static TAutoConsoleVariable<int32> CVarRammsDepthFill(
+	TEXT("Ramms.DepthFill"), 1,
+	TEXT("Fill the depth image's gaps for points and splats (PointCloud.DepthHoldFrames, DepthFillRadius). 0: off, to compare."));
+
+bool URammsCameraProjectorComponent::CopyToTarget(UMaterialInstanceDynamic*& Copier, UTexture* Source,
+	TObjectPtr<UTextureRenderTarget2D>& Target, int32 Width, int32 Height, ETextureRenderTargetFormat Format)
+{
+	UWorld* World = GetWorld();
+	if (!World || !Source || !TextureCopyMaterial || Width <= 0 || Height <= 0)
+	{
+		return false;
+	}
+	if (!Target || Target->SizeX != Width || Target->SizeY != Height || Target->RenderTargetFormat != Format)
+	{
+		Target = NewObject<UTextureRenderTarget2D>(this);
+		Target->RenderTargetFormat = Format;
+		Target->ClearColor = FLinearColor::Black;
+		Target->bAutoGenerateMips = false;
+		Target->InitAutoFormat(Width, Height);
+		Target->UpdateResourceImmediate(true);
+	}
+	if (!Copier)
+	{
+		Copier = UMaterialInstanceDynamic::Create(TextureCopyMaterial, this);
+	}
+	Copier->SetTextureParameterValue(FName("Source"), Source);
+	Copier->SetVectorParameterValue(FName("SourceSize"), FLinearColor(static_cast<float>(Width), static_cast<float>(Height), 0.0f, 0.0f));
+	UKismetRenderingLibrary::DrawMaterialToRenderTarget(World, Target, Copier);
+	return true;
+}
+
+void URammsCameraProjectorComponent::HideSplatHistory()
+{
+	for (UProceduralMeshComponent* Mesh : HistoryMeshes)
+	{
+		if (Mesh)
+		{
+			Mesh->SetVisibility(false);
+		}
+	}
+}
+
+void URammsCameraProjectorComponent::UpdateSplatHistory()
+{
+	const int32 Frames = DepthRenderStyle == ERammsDepthRenderStyle::Splats && TextureCopyMaterial && PGMMaterialInstance
+		? FMath::Clamp(PointCloud.SplatHistoryFrames, 0, 4) : 0;
+	AActor* Owner = GetOwner();
+	if (Frames == 0 || !ProcMeshComponent || !Owner || !CurrentDepthTexture || !CurrentColorTexture)
+	{
+		HideSplatHistory();
+		return;
+	}
+	const int32 Slots = Frames + 1;
+	if (HistoryMeshes.Num() != Slots)
+	{
+		for (UProceduralMeshComponent* Mesh : HistoryMeshes)
+		{
+			if (Mesh)
+			{
+				Mesh->DestroyComponent();
+			}
+		}
+		HistoryMeshes.SetNum(Slots);
+		HistoryDepth.SetNum(Slots);
+		HistoryColor.SetNum(Slots);
+		HistoryInstances.SetNum(Slots);
+		HistoryGrid.Init(0, Slots);
+		HistoryHead = 0;
+		for (int32 Slot = 0; Slot < Slots; ++Slot)
+		{
+			// Not attached: each stays where the camera was when its frame came in.
+			UProceduralMeshComponent* Mesh = NewObject<UProceduralMeshComponent>(Owner,
+				MakeUniqueObjectName(Owner, UProceduralMeshComponent::StaticClass(), TEXT("SplatHistory")));
+			Mesh->bUseAsyncCooking = false;
+			Owner->AddInstanceComponent(Mesh);
+			Mesh->RegisterComponent();
+			Mesh->SetHiddenInSceneCapture(true);
+			Mesh->SetCastShadow(false);
+			Mesh->SetVisibility(false);
+			HistoryMeshes[Slot] = Mesh;
+		}
+	}
+
+	// A new depth frame: copy it, as it is now, into the next slot.
+	if (LastDepthTimestamp != LastHistoryDepthTimestamp)
+	{
+		LastHistoryDepthTimestamp = LastDepthTimestamp;
+		HistoryHead = (HistoryHead + 1) % Slots;
+		const int32 Slot = HistoryHead;
+		const int32 CW = ColorFrameWidth > 0 ? ColorFrameWidth : ImageWidth;
+		const int32 CH = ColorFrameHeight > 0 ? ColorFrameHeight : ImageHeight;
+		UMaterialInstanceDynamic* DepthCopier = CopyDepthInstance;
+		UMaterialInstanceDynamic* ColorCopier = CopyColorInstance;
+		const bool bCopied = CopyToTarget(DepthCopier, CurrentDepthTexture, HistoryDepth[Slot], DepthFrameWidth, DepthFrameHeight, RTF_RG32f)
+			&& CopyToTarget(ColorCopier, CurrentColorTexture, HistoryColor[Slot], CW, CH, RTF_RGBA16f);
+		CopyDepthInstance = DepthCopier;
+		CopyColorInstance = ColorCopier;
+		UProceduralMeshComponent* Mesh = HistoryMeshes[Slot];
+		if (bCopied && Mesh)
+		{
+			if (HistoryGrid[Slot] != GridVersion)
+			{
+				if (FProcMeshSection* Grid = ProcMeshComponent->GetProcMeshSection(0))
+				{
+					Mesh->SetProcMeshSection(0, *Grid);
+					HistoryGrid[Slot] = GridVersion;
+				}
+			}
+			Mesh->SetWorldTransform(ProcMeshComponent->GetComponentTransform());
+			const UMaterialInstanceDynamic* Instance = HistoryInstances[Slot];
+			if (!Instance || Instance->Parent != PGMMaterialInstance->Parent)
+			{
+				HistoryInstances[Slot] = UMaterialInstanceDynamic::Create(PGMMaterialInstance->Parent, this);
+			}
+			UMaterialInstanceDynamic* Mid = HistoryInstances[Slot];
+			Mid->CopyParameterOverrides(PGMMaterialInstance);
+			Mid->SetTextureParameterValue(FName("DepthTexture"), HistoryDepth[Slot]);
+			Mid->SetTextureParameterValue(FName("CameraTexture"), HistoryColor[Slot]);
+			Mesh->SetMaterial(0, Mid);
+		}
+		else
+		{
+			HistoryGrid[Slot] = 0;
+		}
+	}
+
+	// Draw the earlier frames, older ones fainter; the newest slot is the live frame, drawn already.
+	const bool bShown = bProjectionEnabled && bEnablePGM;
+	for (int32 Slot = 0; Slot < Slots; ++Slot)
+	{
+		UProceduralMeshComponent* Mesh = HistoryMeshes[Slot];
+		if (!Mesh)
+		{
+			continue;
+		}
+		const int32 Age = (HistoryHead - Slot + Slots) % Slots;
+		const bool bDraw = bShown && Age > 0 && HistoryGrid[Slot] == GridVersion && HistoryInstances[Slot];
+		Mesh->SetVisibility(bDraw);
+		if (bDraw)
+		{
+			const float Opacity = FMath::Clamp(PointCloud.SplatHistoryOpacity, 0.0f, 1.0f) * static_cast<float>(Frames - Age + 1) / static_cast<float>(Frames);
+			HistoryInstances[Slot]->SetScalarParameterValue(FName("SplatOpacity"), Opacity);
+		}
+	}
+}
+
+float URammsCameraProjectorComponent::GetDepthUnnormalize() const
+{
+	return DetectedDepthFormat == ERammsDepthFormat::Uint16MM || DepthPixelFormat == PF_G16 ? 65535.0f : 1.0f;
+}
+
+UTexture* URammsCameraProjectorComponent::FillDepthGaps(UTexture* Source)
+{
+	const int32 Hold = FMath::Max(0, PointCloud.DepthHoldFrames);
+	const int32 Radius = FMath::Clamp(PointCloud.DepthFillRadius, 0, 3);
+	UWorld* World = GetWorld();
+	if (!IsPointCloud() || !DepthFillMaterial || !World || (Hold == 0 && Radius == 0) || CVarRammsDepthFill.GetValueOnGameThread() == 0
+		|| DepthFrameWidth <= 0 || DepthFrameHeight <= 0)
+	{
+		return Source;
+	}
+	for (TObjectPtr<UTextureRenderTarget2D>& Target : DepthFillTargets)
+	{
+		if (!Target || Target->SizeX != DepthFrameWidth || Target->SizeY != DepthFrameHeight)
+		{
+			// Red: the depth in the source's own units; green: frames since it was measured.
+			Target = NewObject<UTextureRenderTarget2D>(this);
+			Target->RenderTargetFormat = RTF_RG32f;
+			Target->ClearColor = FLinearColor::Black;
+			Target->Filter = TF_Nearest;
+			Target->bAutoGenerateMips = false;
+			Target->InitAutoFormat(DepthFrameWidth, DepthFrameHeight);
+			Target->UpdateResourceImmediate(true);
+			UE_LOG(LogRammsPGM, Log, TEXT("Depth gap fill on: %dx%d, hold %d frames, fill radius %d"),
+				DepthFrameWidth, DepthFrameHeight, Hold, Radius);
+		}
+	}
+	if (!DepthFillInstance)
+	{
+		DepthFillInstance = UMaterialInstanceDynamic::Create(DepthFillMaterial, this);
+	}
+	UTextureRenderTarget2D* Previous = DepthFillTargets[DepthFillIndex];
+	DepthFillIndex = 1 - DepthFillIndex;
+	UTextureRenderTarget2D* Next = DepthFillTargets[DepthFillIndex];
+	DepthFillInstance->SetTextureParameterValue(FName("NewDepth"), Source);
+	DepthFillInstance->SetTextureParameterValue(FName("PrevDepth"), Previous);
+	DepthFillInstance->SetVectorParameterValue(FName("DepthFill"),
+		FLinearColor(GetDepthUnnormalize() * DepthScaleToCM, static_cast<float>(Hold), static_cast<float>(Radius), 0.0f));
+	DepthFillInstance->SetVectorParameterValue(FName("DepthFillSize"),
+		FLinearColor(static_cast<float>(DepthFrameWidth), static_cast<float>(DepthFrameHeight), 0.0f, 0.0f));
+	UKismetRenderingLibrary::DrawMaterialToRenderTarget(World, Next, DepthFillInstance);
+	return Next;
 }
 
 void URammsCameraProjectorComponent::SetDepthTextureWithData(
@@ -1441,6 +1652,10 @@ void URammsCameraProjectorComponent::SetCameraTransform(const FTransform& WorldT
 void URammsCameraProjectorComponent::SetProjectionEnabled(bool bEnabled)
 {
 	bProjectionEnabled = bEnabled;
+	if (!bEnabled)
+	{
+		HideSplatHistory();
+	}
 
 	if (DecalComponent)
 	{
@@ -1456,6 +1671,10 @@ void URammsCameraProjectorComponent::SetProjectionEnabled(bool bEnabled)
 void URammsCameraProjectorComponent::SetPGMEnabled(bool bEnabled)
 {
 	bEnablePGM = bEnabled;
+	if (!bEnabled)
+	{
+		HideSplatHistory();
+	}
 
 	if (DecalComponent)
 	{

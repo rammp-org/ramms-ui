@@ -81,6 +81,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
 	void SetProjectionMethod(ERammsProjectionMethod Method);
 
+	/** "3D depth" as the legacy depth mesh (on) or as splats (off, the default). */
+	UFUNCTION(BlueprintCallable, Category = "Ramms|Settings")
+	void SetLegacyDepthView(bool bLegacy);
+
 	/** Seconds a 3D box stays after its object was last seen; negative: always. */
 	UFUNCTION(BlueprintCallable, Category = "RAMMS|Settings")
 	void SetDetectionBoxHoldSeconds(float Seconds);
@@ -330,6 +334,8 @@ private:
 	/** Put the operator's 3D detail (or, after a reset, the scene's own) and the lighting choice on
 	 *  every projection manager. */
 	void ApplyDepthView();
+	/** The depth view's style for "3D depth" in use: splats, or the legacy mesh (bLegacyDepthView). */
+	void ApplyDepthViewStyle();
 
 	/** Put the operator's point size, density, colour and shape on every projection manager. */
 	void ApplyPointCloud();
@@ -337,8 +343,8 @@ private:
 	/** Set every projection manager in the world to draw its depth view as a mesh or as points. */
 	void SetDepthRenderStyle(ERammsDepthRenderStyle Style);
 
-	/** Whether the scene's projection manager draws its depth view as points. */
-	bool IsDrawingPoints() const;
+	/** How the scene's projection manager draws its depth view (Mesh when there is none). */
+	ERammsDepthRenderStyle GetDrawnDepthStyle() const;
 
 	/** Put the zoom button on the viewport, or take it off, as the setting says. */
 	void ApplyZoom();

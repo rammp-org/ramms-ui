@@ -299,7 +299,7 @@ void URammsSettingsSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 	Super::OnWorldBeginPlay(InWorld);
 
 	URammsUserSettings* Settings = URammsUserSettings::Get();
-	if (static_cast<uint8>(Settings->ProjectionMethod) > static_cast<uint8>(ERammsProjectionMethod::PointCloud))
+	if (static_cast<uint8>(Settings->ProjectionMethod) > static_cast<uint8>(ERammsProjectionMethod::Splats))
 	{
 		// A hand-edited or future ini value: one of ours instead of nothing selected.
 		Settings->ProjectionMethod = ERammsProjectionMethod::Depth3D;
@@ -449,6 +449,24 @@ void URammsSettingsSubsystem::SetProjectionMethod(ERammsProjectionMethod Method)
 	URammsUserSettings::Get()->bProjectionChosen = true;
 	ApplyProjection();
 	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, ProjectionMethod));
+}
+
+void URammsSettingsSubsystem::SetLegacyDepthView(bool bLegacy)
+{
+	URammsUserSettings::Get()->bLegacyDepthView = bLegacy;
+	ApplyDepthViewStyle();
+	Changed(GET_MEMBER_NAME_CHECKED(URammsUserSettings, bLegacyDepthView));
+}
+
+void URammsSettingsSubsystem::ApplyDepthViewStyle()
+{
+	// Also before the operator has chosen a method: "3D depth" is the level's own, and it is drawn
+	// as the operator's style.
+	const ERammsProjectionMethod InUse = GetProjectionInUse();
+	if (InUse == ERammsProjectionMethod::Depth3D || InUse == ERammsProjectionMethod::Splats)
+	{
+		SetDepthRenderStyle(URammsUserSettings::Get()->bLegacyDepthView ? ERammsDepthRenderStyle::Mesh : ERammsDepthRenderStyle::Splats);
+	}
 }
 
 void URammsSettingsSubsystem::SetDetectionBoxHoldSeconds(float Seconds)
@@ -868,6 +886,7 @@ void URammsSettingsSubsystem::ApplyAll()
 	ApplyPointCloud();
 	ApplyDepthView();
 	ApplyProjection();
+	ApplyDepthViewStyle();
 	ApplyPGM();
 	ApplyDetections();
 	ApplyMap();
@@ -937,7 +956,8 @@ void URammsSettingsSubsystem::HandleCustomUIEvent(const FRammsUIEvent& Event)
 	TOptional<ERammsProjectionMethod> Method;
 	if (Event.EventName == TEXT("3DProjectionEnabled"))
 	{
-		Method = IsDrawingPoints() ? ERammsProjectionMethod::PointCloud : ERammsProjectionMethod::Depth3D;
+		const ERammsDepthRenderStyle Drawn = GetDrawnDepthStyle();
+		Method = Drawn == ERammsDepthRenderStyle::Points ? ERammsProjectionMethod::PointCloud : ERammsProjectionMethod::Depth3D;
 	}
 	else if (Event.EventName == TEXT("PlanarProjectionEnabled"))
 	{
@@ -980,7 +1000,8 @@ void URammsSettingsSubsystem::ApplyProjection(bool bForce)
 	// The point cloud is the 3D depth view drawn as points: the same event switches it on, with the
 	// projection managers told first which way to draw it.
 	const bool bPoints = Method == ERammsProjectionMethod::PointCloud;
-	const bool b3D = Method == ERammsProjectionMethod::Depth3D || bPoints;
+	const bool bSplats = Method == ERammsProjectionMethod::Splats;
+	const bool b3D = Method == ERammsProjectionMethod::Depth3D || bPoints || bSplats;
 	const bool bPlane = Method == ERammsProjectionMethod::Plane;
 	const bool bEllipsoid = Method == ERammsProjectionMethod::Ellipsoid;
 	if (!b3D)
@@ -997,7 +1018,8 @@ void URammsSettingsSubsystem::ApplyProjection(bool bForce)
 	}
 	if (b3D)
 	{
-		SetDepthRenderStyle(bPoints ? ERammsDepthRenderStyle::Points : ERammsDepthRenderStyle::Mesh);
+		const bool bLegacy = URammsUserSettings::Get()->bLegacyDepthView;
+		SetDepthRenderStyle(bPoints ? ERammsDepthRenderStyle::Points : (bSplats || !bLegacy ? ERammsDepthRenderStyle::Splats : ERammsDepthRenderStyle::Mesh));
 		RammsSettings::BroadcastBool(UI, TEXT("3DProjectionEnabled"), true);
 	}
 	if (bPlane)
@@ -1162,10 +1184,10 @@ void URammsSettingsSubsystem::SetDepthRenderStyle(ERammsDepthRenderStyle Style)
 	}
 }
 
-bool URammsSettingsSubsystem::IsDrawingPoints() const
+ERammsDepthRenderStyle URammsSettingsSubsystem::GetDrawnDepthStyle() const
 {
 	const URammsCameraProjectionManager* Manager = FindProjectionManager();
-	return Manager && Manager->DepthRenderStyle == ERammsDepthRenderStyle::Points;
+	return Manager ? Manager->DepthRenderStyle : ERammsDepthRenderStyle::Mesh;
 }
 
 void URammsSettingsSubsystem::ApplyZoom()

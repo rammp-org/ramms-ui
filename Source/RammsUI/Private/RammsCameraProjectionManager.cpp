@@ -44,6 +44,10 @@ void URammsCameraProjectionManager::PostEditChangeProperty(FPropertyChangedEvent
 		{
 			P->PointCloudMaterial = PointCloudMaterial;
 		}
+		if (SplatMaterial)
+		{
+			P->SplatMaterial = SplatMaterial;
+		}
 		P->PointCloud = PointCloud;
 		P->SetDepthRenderStyle(DepthRenderStyle);
 		P->SetDepthViewLighting(bDepthViewLighting);
@@ -73,6 +77,11 @@ URammsCameraProjectionManager::URammsCameraProjectionManager()
 	if (DefaultPointCloud.Succeeded())
 	{
 		PointCloudMaterial = DefaultPointCloud.Object;
+	}
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> DefaultSplats(TEXT("/RammsUI/Materials/M_PointCloudSplat.M_PointCloudSplat"));
+	if (DefaultSplats.Succeeded())
+	{
+		SplatMaterial = DefaultSplats.Object;
 	}
 }
 
@@ -406,6 +415,10 @@ URammsCameraProjectorComponent* URammsCameraProjectionManager::AddProjector(cons
 	if (PointCloudMaterial)
 	{
 		Projector->PointCloudMaterial = PointCloudMaterial;
+	}
+	if (SplatMaterial)
+	{
+		Projector->SplatMaterial = SplatMaterial;
 	}
 	Projector->PointCloud = PointCloud;
 	Projector->DepthRenderStyle = DepthRenderStyle;
@@ -913,7 +926,7 @@ void URammsCameraProjectionManager::SetDepthConfig(float InMinDepthCM, float InM
 
 void URammsCameraProjectionManager::UpdateRawDataRequest()
 {
-	const bool bNeedRawData = bEnablePGM && !bGPUAccelerated && DepthRenderStyle != ERammsDepthRenderStyle::Points;
+	const bool bNeedRawData = bEnablePGM && !bGPUAccelerated && DepthRenderStyle == ERammsDepthRenderStyle::Mesh;
 
 	if (bNeedRawData == bRequestedRawData)
 	{
